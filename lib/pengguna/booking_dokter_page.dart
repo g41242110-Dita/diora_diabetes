@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'doctor_model.dart';
 import 'notification_service.dart';
 import 'chat_konsultasi_page.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 typedef BookingMap = Map<String, dynamic>;
 
@@ -560,11 +561,12 @@ class _BookingDokterPageState extends State<BookingDokterPage> {
             ? doctorDocSnap.data
             : null;
 
-        final Doctor liveDoctor = docSnap != null
-            ? Doctor.fromFirestore(
-          docSnap.data() as BookingMap,
-          docSnap.id,
-        )
+        final BookingMap? docMap =
+        docSnap != null ? (docSnap.data() as BookingMap?) : null;
+        final String? doctorPhoto = extractRawPhotoData(docMap);
+
+        final Doctor liveDoctor = docMap != null
+            ? Doctor.fromFirestore(docMap, docSnap!.id)
             : widget.doctor;
 
         final bool isShiftActive =
@@ -676,14 +678,12 @@ class _BookingDokterPageState extends State<BookingDokterPage> {
                                   ],
                                 ),
                               ),
-                              child: const CircleAvatar(
+                              child: buildUniversalCircleAvatar(
+                                rawPhoto: doctorPhoto,
+                                fallbackLabel: liveDoctor.nama,
                                 radius: 22,
-                                backgroundColor: Color(0xFFEEF2FF),
-                                child: Icon(
-                                  Icons.person_rounded,
-                                  size: 26,
-                                  color: Color(0xFF4F46E5),
-                                ),
+                                backgroundColor: const Color(0xFFEEF2FF),
+                                accentColor: const Color(0xFF4F46E5),
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -1253,8 +1253,10 @@ class _BookingDokterPageState extends State<BookingDokterPage> {
                                                 gradient: isSelected
                                                     ? const LinearGradient(
                                                   colors: [
-                                                    Color(0xFF5B4AF4),
-                                                    Color(0xFF4F46E5),
+                                                    Color(
+                                                        0xFF5B4AF4),
+                                                    Color(
+                                                        0xFF4F46E5),
                                                   ],
                                                   begin: Alignment
                                                       .topLeft,
