@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 typedef ChatDocMap = Map<String, dynamic>;
+typedef IndicatorItemMap = Map<String, String>;
 
 class DokterRoomChatPage extends StatefulWidget {
   final String roomId;
@@ -32,6 +35,13 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
   final Set<String> _markedReadIds = {};
   late String _resolvedRoomId;
 
+  final List<String> _quickReplies = const [
+    'Halo, ada keluhan yang sedang dirasakan?',
+    'Mohon kirimkan hasil skrining Anda ya.',
+    'Kapan terakhir kali cek kadar gula darah?',
+    'Apakah ada riwayat obat rutin yang dikonsumsi?',
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -54,7 +64,7 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     final String cleanJam = widget.jamSesi.replaceAll(' ', '');
     final String tgl = (widget.tanggalBooking ?? '').trim();
 
-    final List<String> candidates = [
+    final List<String> candidates = <String>[
       widget.roomId.trim(),
       if (tgl.isNotEmpty) '${pasien}_${docId}_${tgl}_$cleanJam',
       '${pasien}_${docId}_$cleanJam',
@@ -76,13 +86,12 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
         }
       }
 
-      // Fallback: cari dokumen room di koleksi chats yang cocok dengan pasien + dokter + jam
       final allRooms =
       await FirebaseFirestore.instance.collection('chats').limit(50).get();
       for (final d in allRooms.docs) {
         final id = d.id;
-        final bool matchPasien =
-            pasien.isEmpty || id.toLowerCase().startsWith(pasien.toLowerCase());
+        final bool matchPasien = pasien.isEmpty ||
+            id.toLowerCase().startsWith(pasien.toLowerCase());
         final bool matchDokter = id.split('_').contains(docId);
         final bool matchJam = cleanJam.isEmpty || id.contains(cleanJam);
         final bool matchTanggal = tgl.isEmpty || id.contains(tgl);
@@ -141,10 +150,10 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     }
   }
 
-  void _sendMessage() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty) return;
-    _messageController.clear();
+  Future<void> _kirimPesanTeks(String text, {bool isEnded = false}) async {
+    if (isEnded) return;
+    final clean = text.trim();
+    if (clean.isEmpty) return;
 
     try {
       await FirebaseFirestore.instance
@@ -156,7 +165,7 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
         'sender_id': widget.doctorId,
         'doctorId': widget.doctorId,
         'doctor_id': widget.doctorId,
-        'text': text,
+        'text': clean,
         'isRead': false,
         'timestamp': FieldValue.serverTimestamp(),
       });
@@ -165,160 +174,64 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     }
   }
 
-  void _showDetailLaporanDialog(ChatDocMap data, String timeFormatted) {
-    final String laporanText = (data['text'] ?? '').toString();
-    final String tingkatRisiko =
-    (data['tingkatRisiko'] ?? 'Hasil Skrining Pasien').toString();
-    final String fileName = (data['fileName'] ??
-        'Laporan_Skrining_${widget.namaPasien.replaceAll(' ', '_')}.pdf')
-        .toString();
+  void _sendMessage(bool isEnded) async {
+    if (isEnded) return;
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    _messageController.clear();
+    await _kirimPesanTeks(text, isEnded: isEnded);
+  }
 
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.red.shade50,
-                borderRadius: BorderRadius.circular(10),
+  void _bukaHalamanLaporanPenuh(
+      ChatDocMap data, String timeFormatted, bool isEnded) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _LaporanSkriningChatFullPage(
+          namaPasien: widget.namaPasien,
+          timeFormatted: timeFormatted,
+          data: data,
+          isEnded: isEnded,
+          onKirimSaranKeChat: (saran) async {
+            await _kirimPesanTeks(saran, isEnded: isEnded);
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Saran tindak lanjut dikirim ke ruang chat.'),
+                backgroundColor: Color(0xFF059669),
+                behavior: SnackBarBehavior.floating,
               ),
-              child: const Icon(Icons.picture_as_pdf_rounded,
-                  color: Colors.redAccent, size: 22),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    fileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 13.5, fontWeight: FontWeight.w900),
-                  ),
-                  Text(
-                    '$tingkatRisiko • $timeFormatted WIB',
-                    style: const TextStyle(
-                        fontSize: 10.5, color: Color(0xFF64748B)),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            );
+          },
         ),
-        content: SingleChildScrollView(
-          child: Container(
-            width: double.maxFinite,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Text(
-              laporanText,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFF0F172A),
-                height: 1.45,
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text(
-              'Tutup',
-              style: TextStyle(
-                  color: Color(0xFF4F46E5), fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
       ),
     );
   }
 
-  void _showAkhiriKonsultasiDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
-          shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Ringkasan Konsultasi',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Catatan Diagnosa / Anjuran Dokter:',
-                    style:
-                    TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _catatanDokterController,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    hintText: 'Contoh: Lakukan tes Gula Darah...',
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text('Resep Digital / Obat (Opsional):',
-                    style:
-                    TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _resepController,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    hintText: 'Contoh: Metformin 500mg',
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Batal', style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                Navigator.pop(context);
-                try {
-                  await FirebaseFirestore.instance
-                      .collection('chats')
-                      .doc(_resolvedRoomId)
-                      .set({
-                    'isEnded': true,
-                    'endedAt': FieldValue.serverTimestamp(),
-                    'diagnosa': _catatanDokterController.text.trim(),
-                    'resep': _resepController.text.trim(),
-                  }, SetOptions(merge: true));
-                } catch (e) {
-                  debugPrint('Gagal mengakhiri konsultasi: $e');
-                }
-                _showKonfirmasiSelesaiDialog();
-              },
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4F46E5)),
-              child: const Text('Simpan & Akhiri',
-                  style: TextStyle(color: Colors.white)),
-            ),
-          ],
-        );
-      },
+  void _showAkhiriKonsultasiDialog({
+    String initialDiagnosa = '',
+    String initialResep = '',
+    bool alreadyEnded = false,
+  }) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => RingkasanMedisDokterPage(
+          roomId: _resolvedRoomId,
+          namaPasien: widget.namaPasien,
+          jamSesi: widget.jamSesi,
+          initialDiagnosa: initialDiagnosa.isNotEmpty
+              ? initialDiagnosa
+              : _catatanDokterController.text,
+          initialResep: initialResep.isNotEmpty
+              ? initialResep
+              : _resepController.text,
+          alreadyEnded: alreadyEnded,
+          onSavedSuccess: () {
+            _showKonfirmasiSelesaiDialog();
+          },
+        ),
+      ),
     );
   }
 
@@ -326,26 +239,89 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Konsultasi Selesai',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-          content: const Text('Ringkasan medis telah dikirim ke pasien.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFECFDF5),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check_circle_rounded,
+                    color: Color(0xFF059669), size: 36),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Konsultasi Selesai',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+              ),
+            ],
+          ),
+          content: const Text(
+            'Ringkasan medis telah disimpan dan otomatis dikirim ke halaman pasien.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+          ),
+          actionsAlignment: MainAxisAlignment.center,
           actions: [
-            ElevatedButton(
-              onPressed: () =>
-                  Navigator.of(context).popUntil((route) => route.isFirst),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4F46E5)),
-              child: const Text('Ke Beranda',
-                  style: TextStyle(color: Colors.white)),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () =>
+                    Navigator.of(context).popUntil((route) => route.isFirst),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF4F46E5),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text('Kembali ke Beranda',
+                    style: TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold)),
+              ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPasienAvatarRealTime({
+    required String namaPasien,
+    double radius = 19,
+  }) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('users').snapshots(),
+      builder: (context, userSnap) {
+        String? pasienPhoto;
+        final String targetNama = namaPasien.trim().toLowerCase();
+
+        if (userSnap.hasData && targetNama.isNotEmpty) {
+          for (final doc in userSnap.data!.docs) {
+            final map = doc.data() as ChatDocMap? ?? {};
+            final String dbNama =
+            (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            if (dbNama == targetNama || dbNama.contains(targetNama)) {
+              pasienPhoto = extractRawPhotoData(map);
+              if (pasienPhoto != null) break;
+            }
+          }
+        }
+
+        return buildUniversalCircleAvatar(
+          rawPhoto: pasienPhoto,
+          fallbackLabel: namaPasien,
+          radius: radius,
+          backgroundColor: Colors.white,
+          accentColor: const Color(0xFF4F46E5),
         );
       },
     );
@@ -372,21 +348,22 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
   }
 
   Widget _buildPdfScreeningBubble(
-      ChatDocMap data, bool isDokter, String timeFormatted) {
+      ChatDocMap data, bool isDokter, String timeFormatted, bool isEnded) {
     final String textContent = (data['text'] ?? '').toString();
     final String tingkatRisiko =
     (data['tingkatRisiko'] ?? 'Laporan Skrining').toString();
     final bool isPositif = tingkatRisiko.toLowerCase().contains('positif') ||
-        tingkatRisiko.toLowerCase().contains('tinggi');
+        tingkatRisiko.toLowerCase().contains('tinggi') ||
+        textContent.toLowerCase().contains('positif diabetes');
     final bool isRead = data['isRead'] == true;
     final String fileName = (data['fileName'] ??
-        'Hasil_Skrining_Diabetes_${widget.namaPasien.replaceAll(' ', '_')}.pdf')
+        'Hasil_Skrining_Diabetes_${widget.namaPasien.split(' ').first}.pdf')
         .toString();
 
     return Align(
       alignment: isDokter ? Alignment.centerRight : Alignment.centerLeft,
       child: InkWell(
-        onTap: () => _showDetailLaporanDialog(data, timeFormatted),
+        onTap: () => _bukaHalamanLaporanPenuh(data, timeFormatted, isEnded),
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(18),
           topRight: const Radius.circular(18),
@@ -504,7 +481,7 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'Ketuk untuk buka laporan',
+                          'Ketuk untuk buka 1 halaman penuh',
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
@@ -540,224 +517,1153 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFEEF2FF),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-        titleSpacing: 4,
-        title: Row(
-          children: [
-            const CircleAvatar(
-              radius: 18,
-              backgroundColor: Color(0xFFEEF2FF),
-              child: Icon(
-                Icons.person_rounded,
-                size: 20,
-                color: Color(0xFF4F46E5),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.namaPasien,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  Text(
-                    'Sesi ${widget.jamSesi}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+  Widget _buildGradientHeader({
+    required bool isEnded,
+    required bool hasSummary,
+    required String diagnosa,
+    required String resep,
+  }) {
+    final double topPadding = MediaQuery.of(context).padding.top + 8;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(12, topPadding, 14, 14),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            Color(0xFF311068),
+            Color(0xFF5B4AF4),
+            Color(0xFF388BFF),
           ],
+          stops: [0.0, 0.55, 1.0],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: TextButton.icon(
-              onPressed: _showAkhiriKonsultasiDialog,
-              icon: const Icon(Icons.check_circle_outline_rounded,
-                  color: Colors.redAccent, size: 18),
-              label: const Text(
-                'Akhiri',
-                style: TextStyle(
-                  color: Colors.redAccent,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12.5,
+        borderRadius: BorderRadius.only(
+          bottomLeft: Radius.circular(24),
+          bottomRight: Radius.circular(24),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x264F46E5),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            icon: const Icon(Icons.arrow_back_rounded,
+                color: Colors.white, size: 22),
+            onPressed: () => Navigator.pop(context),
+          ),
+          const SizedBox(width: 10),
+          Stack(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white54, width: 1.5),
+                ),
+                child: _buildPasienAvatarRealTime(
+                  namaPasien: widget.namaPasien,
+                  radius: 19,
                 ),
               ),
+              Positioned(
+                right: 1,
+                bottom: 1,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isEnded
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF4ADE80),
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.namaPasien,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(
+                      isEnded
+                          ? Icons.lock_clock_rounded
+                          : Icons.schedule_rounded,
+                      size: 12,
+                      color: Colors.white70,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        isEnded
+                            ? 'Sesi Selesai • ${widget.jamSesi}'
+                            : 'Sesi ${widget.jamSesi} WIB',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (!isEnded)
+            InkWell(
+              onTap: () => _showAkhiriKonsultasiDialog(),
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding:
+                const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.14),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded,
+                        color: Colors.white, size: 15),
+                    SizedBox(width: 4),
+                    Text(
+                      'Akhiri',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            InkWell(
+              onTap: () => _showAkhiriKonsultasiDialog(
+                initialDiagnosa: diagnosa,
+                initialResep: resep,
+                alreadyEnded: true,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding:
+                const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.edit_note_rounded,
+                        color: Color(0xFF4F46E5), size: 16),
+                    const SizedBox(width: 4),
+                    Text(
+                      hasSummary ? 'Edit Ringkasan' : 'Isi Ringkasan',
+                      style: const TextStyle(
+                        color: Color(0xFF4F46E5),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSessionInfoBanner(bool isEnded, bool hasSummary) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: isEnded
+            ? (hasSummary
+            ? const Color(0xFFECFDF5)
+            : const Color(0xFFFFFBEB))
+            : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isEnded
+              ? (hasSummary
+              ? const Color(0xFFA7F3D0)
+              : const Color(0xFFFDE68A))
+              : const Color(0xFFE0E7FF),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: isEnded
+                  ? (hasSummary
+                  ? const Color(0xFFD1FAE5)
+                  : const Color(0xFFFEF3C7))
+                  : const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(
+              isEnded
+                  ? (hasSummary
+                  ? Icons.verified_rounded
+                  : Icons.pending_actions_rounded)
+                  : Icons.health_and_safety_rounded,
+              size: 16,
+              color: isEnded
+                  ? (hasSummary
+                  ? const Color(0xFF059669)
+                  : const Color(0xFFD97706))
+                  : const Color(0xFF4F46E5),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isEnded
+                      ? (hasSummary
+                      ? 'Konsultasi Selesai • Ringkasan Terkirim'
+                      : 'Sesi Diakhiri • Menunggu Ringkasan Dokter')
+                      : 'Ruang Konsultasi Medis Aktif',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: isEnded
+                        ? (hasSummary
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF92400E))
+                        : const Color(0xFF1E1B4B),
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  isEnded
+                      ? (hasSummary
+                      ? 'Pasien dapat melihat catatan diagnosa & resep Anda secara real-time.'
+                      : 'Tekan tombol Isi Ringkasan untuk mengirim diagnosa akhir ke pasien.')
+                      : 'Pasien dapat melampirkan PDF hasil skrining di sesi ini.',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('chats')
-                  .doc(_resolvedRoomId)
-                  .collection('messages')
-                  .orderBy('timestamp', descending: true)
-                  .snapshots(),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF4F46E5)),
-                  );
-                }
-                final docs = snapshot.data!.docs;
-                if (docs.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'Belum ada pesan dalam sesi ini.',
+    );
+  }
+
+  Widget _buildEmptyChatState(bool isEnded) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF4F46E5).withValues(alpha: 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEEF2FF),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.medical_services_rounded,
+                  size: 34,
+                  color: Color(0xFF4F46E5),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Sesi Konsultasi dengan ${widget.namaPasien}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isEnded
+                    ? 'Tidak ada riwayat pesan pada sesi konsultasi ini.'
+                    : 'Belum ada pesan masuk. Anda dapat menyapa pasien lebih dulu atau meminta pasien melampirkan PDF hasil skrining.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+              if (!isEnded) ...[
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _kirimPesanTeks(
+                      'Halo ${widget.namaPasien}, saya dokter yang menangani sesi konsultasi Anda. Ada keluhan yang ingin disampaikan?',
+                    ),
+                    icon: const Icon(Icons.waving_hand_rounded,
+                        size: 16, color: Colors.white),
+                    label: const Text(
+                      'Kirim Sapaan Pembuka',
                       style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF64748B),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
                       ),
                     ),
-                  );
-                }
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _tandaiPesanPasienDibaca(docs);
-                });
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('chats')
+          .doc(_resolvedRoomId)
+          .snapshots(),
+      builder: (context, roomSnapshot) {
+        final ChatDocMap roomData =
+        (roomSnapshot.hasData && roomSnapshot.data!.exists)
+            ? (roomSnapshot.data!.data() as ChatDocMap? ?? {})
+            : <String, dynamic>{};
 
-                return ListView.builder(
-                  reverse: true,
-                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-                  itemCount: docs.length,
-                  itemBuilder: (context, index) {
-                    final data = docs[index].data() as ChatDocMap;
-                    final bool isDokter = _isPesanDariDokter(data);
-                    final bool isRead = data['isRead'] == true;
-                    final timeFormatted =
-                    _formatjam(data['timestamp'] as Timestamp?);
+        final bool isEnded = roomData['isEnded'] == true;
+        final String diagnosa =
+        (roomData['diagnosa'] ?? '').toString().trim();
+        final String resep = (roomData['resep'] ?? '').toString().trim();
+        final bool hasSummary =
+            roomData['hasSummary'] == true || diagnosa.isNotEmpty;
 
-                    final bool isPdfLaporan =
-                        data['isScreeningSummary'] == true ||
-                            data['type'] == 'pdf';
-
-                    if (isPdfLaporan) {
-                      return _buildPdfScreeningBubble(
-                          data, isDokter, timeFormatted);
+        return Scaffold(
+          backgroundColor: const Color(0xFFF1F5F9),
+          body: Column(
+            children: [
+              _buildGradientHeader(
+                isEnded: isEnded,
+                hasSummary: hasSummary,
+                diagnosa: diagnosa,
+                resep: resep,
+              ),
+              _buildSessionInfoBanner(isEnded, hasSummary),
+              Expanded(
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('chats')
+                      .doc(_resolvedRoomId)
+                      .collection('messages')
+                      .orderBy('timestamp', descending: true)
+                      .snapshots(),
+                  builder: (context, snapshot) {
+                    if (!snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                            color: Color(0xFF4F46E5)),
+                      );
+                    }
+                    final docs = snapshot.data!.docs;
+                    if (docs.isEmpty) {
+                      return _buildEmptyChatState(isEnded);
                     }
 
-                    return Align(
-                      alignment: isDokter
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.78,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: isDokter
-                              ? const LinearGradient(
-                            colors: [
-                              Color(0xFF5B4AF4),
-                              Color(0xFF4338CA),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
-                              : null,
-                          color: isDokter ? null : Colors.white,
-                          border: isDokter
-                              ? null
-                              : Border.all(
-                              color: const Color(0xFFE2E8F0), width: 1),
-                          borderRadius: BorderRadius.only(
-                            topLeft: const Radius.circular(18),
-                            topRight: const Radius.circular(18),
-                            bottomLeft: Radius.circular(isDokter ? 18 : 3),
-                            bottomRight: Radius.circular(isDokter ? 3 : 18),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: isDokter
-                                  ? const Color(0xFF4F46E5)
-                                  .withValues(alpha: 0.18)
-                                  : const Color(0xFF0F172A)
-                                  .withValues(alpha: 0.04),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      _tandaiPesanPasienDibaca(docs);
+                    });
+
+                    return ListView.builder(
+                      reverse: true,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                      itemCount: docs.length,
+                      itemBuilder: (context, index) {
+                        final data = docs[index].data() as ChatDocMap;
+                        final bool isDokter = _isPesanDariDokter(data);
+                        final bool isRead = data['isRead'] == true;
+                        final timeFormatted =
+                        _formatjam(data['timestamp'] as Timestamp?);
+
+                        final bool isPdfLaporan =
+                            data['isScreeningSummary'] == true ||
+                                data['type'] == 'pdf';
+
+                        if (isPdfLaporan) {
+                          return _buildPdfScreeningBubble(
+                              data, isDokter, timeFormatted, isEnded);
+                        }
+
+                        return Align(
+                          alignment: isDokter
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                            constraints: BoxConstraints(
+                              maxWidth:
+                              MediaQuery.of(context).size.width * 0.78,
                             ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: isDokter
-                              ? CrossAxisAlignment.end
-                              : CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              data['text'] ?? '',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                height: 1.38,
-                                color: isDokter
-                                    ? Colors.white
-                                    : const Color(0xFF0F172A),
+                            decoration: BoxDecoration(
+                              gradient: isDokter
+                                  ? const LinearGradient(
+                                colors: [
+                                  Color(0xFF5B4AF4),
+                                  Color(0xFF4338CA),
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              )
+                                  : null,
+                              color: isDokter ? null : Colors.white,
+                              border: isDokter
+                                  ? null
+                                  : Border.all(
+                                  color: const Color(0xFFE2E8F0), width: 1),
+                              borderRadius: BorderRadius.only(
+                                topLeft: const Radius.circular(18),
+                                topRight: const Radius.circular(18),
+                                bottomLeft: Radius.circular(isDokter ? 18 : 3),
+                                bottomRight: Radius.circular(isDokter ? 3 : 18),
                               ),
-                            ),
-                            const SizedBox(height: 5),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  timeFormatted,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: isDokter
-                                        ? Colors.white70
-                                        : const Color(0xFF94A3B8),
-                                  ),
-                                ),
-                                _buildReadCheckIcon(
-                                  isDokter: isDokter,
-                                  isRead: isRead,
-                                  isCardLight: false,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: isDokter
+                                      ? const Color(0xFF4F46E5)
+                                      .withValues(alpha: 0.18)
+                                      : const Color(0xFF0F172A)
+                                      .withValues(alpha: 0.04),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
+                            child: Column(
+                              crossAxisAlignment: isDokter
+                                  ? CrossAxisAlignment.end
+                                  : CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  data['text'] ?? '',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.38,
+                                    color: isDokter
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      timeFormatted,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: isDokter
+                                            ? Colors.white70
+                                            : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                    _buildReadCheckIcon(
+                                      isDokter: isDokter,
+                                      isRead: isRead,
+                                      isCardLight: false,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
-                );
-              },
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                    12, 8, 12, MediaQuery.of(context).padding.bottom + 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(22),
+                    topRight: Radius.circular(22),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, -3),
+                    ),
+                  ],
+                ),
+                child: isEnded
+                    ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 11, horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Text(
+                        'Sesi konsultasi telah berakhir. Chat ditutup.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                    if (!hasSummary) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: ElevatedButton.icon(
+                          onPressed: () => _showAkhiriKonsultasiDialog(
+                            alreadyEnded: true,
+                          ),
+                          icon: const Icon(Icons.assignment_add,
+                              color: Colors.white, size: 18),
+                          label: const Text(
+                            'Isi Ringkasan Konsultasi',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF4F46E5),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            elevation: 0,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                )
+                    : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 32,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _quickReplies.length,
+                        separatorBuilder: (_, __) =>
+                        const SizedBox(width: 6),
+                        itemBuilder: (context, idx) {
+                          final template = _quickReplies[idx];
+                          return InkWell(
+                            onTap: () {
+                              _messageController.text = template;
+                              _messageController.selection =
+                                  TextSelection.fromPosition(
+                                    TextPosition(offset: template.length),
+                                  );
+                            },
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 11, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                    color: const Color(0xFFC7D2FE)),
+                              ),
+                              child: Text(
+                                template,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF4338CA),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _messageController,
+                            style: const TextStyle(fontSize: 13.5),
+                            decoration: InputDecoration(
+                              hintText:
+                              'Tulis balasan medis untuk pasien...',
+                              hintStyle: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF94A3B8),
+                              ),
+                              fillColor: const Color(0xFFF1F5F9),
+                              filled: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 11),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Color(0xFF5B4AF4),
+                                Color(0xFF388BFF),
+                              ],
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: IconButton(
+                            icon: const Icon(Icons.send_rounded,
+                                color: Colors.white, size: 18),
+                            onPressed: () => _sendMessage(isEnded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class RingkasanMedisDokterPage extends StatefulWidget {
+  final String roomId;
+  final String namaPasien;
+  final String jamSesi;
+  final String initialDiagnosa;
+  final String initialResep;
+  final bool alreadyEnded;
+  final VoidCallback onSavedSuccess;
+
+  const RingkasanMedisDokterPage({
+    super.key,
+    required this.roomId,
+    required this.namaPasien,
+    required this.jamSesi,
+    this.initialDiagnosa = '',
+    this.initialResep = '',
+    this.alreadyEnded = false,
+    required this.onSavedSuccess,
+  });
+
+  @override
+  State<RingkasanMedisDokterPage> createState() =>
+      _RingkasanMedisDokterPageState();
+}
+
+class _RingkasanMedisDokterPageState extends State<RingkasanMedisDokterPage> {
+  late final TextEditingController _diagnosaController;
+  late final TextEditingController _resepController;
+  bool _isSaving = false;
+
+  final List<String> _templateDiagnosa = const [
+    'Disarankan cek Gula Darah Puasa (GDP) & HbA1c di lab.',
+    'Terapkan pola makan rendah gula & karbohidrat kompleks.',
+    'Rutin aktivitas fisik minimal 30 menit per hari.',
+    'Segera periksa langsung ke dokter/faskes terdekat.',
+  ];
+
+  final List<String> _templateResep = const [
+    'Metformin 500mg — 2x1 tablet sesudah makan',
+    'Vitamin B Complex — 1x1 tablet pagi hari',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _diagnosaController = TextEditingController(text: widget.initialDiagnosa);
+    _resepController = TextEditingController(text: widget.initialResep);
+  }
+
+  @override
+  void dispose() {
+    _diagnosaController.dispose();
+    _resepController.dispose();
+    super.dispose();
+  }
+
+  void _appendTemplate(TextEditingController controller, String text) {
+    final current = controller.text.trim();
+    if (current.contains(text)) return;
+    controller.text = current.isEmpty ? text : '$current\n• $text';
+    controller.selection = TextSelection.fromPosition(
+      TextPosition(offset: controller.text.length),
+    );
+  }
+
+  Future<void> _simpanRingkasan() async {
+    if (_isSaving) return;
+    final String diagnosaText = _diagnosaController.text.trim();
+    if (diagnosaText.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Catatan diagnosa / anjuran wajib diisi.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(widget.roomId)
+          .set({
+        'isEnded': true,
+        if (!widget.alreadyEnded) 'endedAt': FieldValue.serverTimestamp(),
+        'hasSummary': true,
+        'diagnosa': diagnosaText,
+        'resep': _resepController.text.trim(),
+        'summaryUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onSavedSuccess();
+    } catch (e) {
+      debugPrint('Gagal menyimpan ringkasan: $e');
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan ringkasan: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double topPadding = MediaQuery.of(context).padding.top + 10;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
+      body: Column(
+        children: [
+          Container(
+            padding: EdgeInsets.fromLTRB(14, topPadding, 16, 18),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF311068),
+                  Color(0xFF5B4AF4),
+                  Color(0xFF388BFF),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.only(
+                bottomLeft: Radius.circular(24),
+                bottomRight: Radius.circular(24),
+              ),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(Icons.arrow_back_rounded,
+                      color: Colors.white, size: 22),
+                  onPressed: _isSaving ? null : () => Navigator.pop(context),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.medical_information_rounded,
+                      color: Colors.white, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Ringkasan Medis Konsultasi',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${widget.namaPasien} • ${widget.jamSesi} WIB',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.fact_check_rounded,
+                              size: 18, color: Color(0xFF4F46E5)),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Catatan Diagnosa & Anjuran',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Wajib',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFDC2626),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _diagnosaController,
+                        maxLines: 4,
+                        enabled: !_isSaving,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.4,
+                          color: Color(0xFF0F172A),
+                        ),
+                        decoration: InputDecoration(
+                          hintText:
+                          'Tuliskan kesimpulan klinis, saran pemeriksaan lab, atau edukasi gaya hidup untuk pasien...',
+                          hintStyle: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF94A3B8),
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          contentPadding: const EdgeInsets.all(14),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide:
+                            const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(
+                                color: Color(0xFF5B4AF4), width: 1.6),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Template Anjuran Cepat:',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _templateDiagnosa.map((item) {
+                          return InkWell(
+                            onTap: _isSaving
+                                ? null
+                                : () =>
+                                _appendTemplate(_diagnosaController, item),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: const Color(0xFFC7D2FE)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.add_rounded,
+                                      size: 13, color: Color(0xFF4F46E5)),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      item,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF3730A3),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.medication_rounded,
+                              size: 18, color: Color(0xFF0D9488)),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Resep Digital / Terapi Obat',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Opsional',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _resepController,
+                        maxLines: 3,
+                        enabled: !_isSaving,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.4,
+                          color: Color(0xFF0F172A),
+                        ),
+                        decoration: InputDecoration(
+                          hintText:
+                          'Contoh: Metformin 500mg (2x1 sesudah makan)...',
+                          hintStyle: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF94A3B8),
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          contentPadding: const EdgeInsets.all(14),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide:
+                            const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(
+                                color: Color(0xFF0D9488), width: 1.6),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _templateResep.map((obat) {
+                          return InkWell(
+                            onTap: _isSaving
+                                ? null
+                                : () => _appendTemplate(_resepController, obat),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDFA),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: const Color(0xFF99F6E4)),
+                              ),
+                              child: Text(
+                                '+ $obat',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           Container(
             padding: EdgeInsets.fromLTRB(
-                12, 10, 12, MediaQuery.of(context).padding.bottom + 10),
+                16, 12, 16, MediaQuery.of(context).padding.bottom + 14),
             decoration: BoxDecoration(
               color: Colors.white,
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   blurRadius: 10,
                   offset: const Offset(0, -3),
                 ),
@@ -766,40 +1672,526 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
             child: Row(
               children: [
                 Expanded(
-                  child: TextField(
-                    controller: _messageController,
-                    style: const TextStyle(fontSize: 13.5),
-                    decoration: InputDecoration(
-                      hintText: 'Tulis balasan untuk pasien...',
-                      hintStyle: const TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF94A3B8),
+                  flex: 3,
+                  child: OutlinedButton(
+                    onPressed: _isSaving ? null : () => Navigator.pop(context),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      fillColor: const Color(0xFFF1F5F9),
-                      filled: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 11),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none,
+                    ),
+                    child: const Text(
+                      'Batal',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF475569),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                CircleAvatar(
-                  radius: 21,
-                  backgroundColor: const Color(0xFF4F46E5),
-                  child: IconButton(
-                    icon: const Icon(Icons.send_rounded,
-                        color: Colors.white, size: 18),
-                    onPressed: _sendMessage,
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 5,
+                  child: ElevatedButton.icon(
+                    onPressed: _isSaving ? null : _simpanRingkasan,
+                    icon: _isSaving
+                        ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Icon(Icons.send_rounded,
+                        color: Colors.white, size: 17),
+                    label: Text(
+                      _isSaving
+                          ? 'Menyimpan...'
+                          : (widget.alreadyEnded
+                          ? 'Kirim Ringkasan'
+                          : 'Simpan & Akhiri'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LaporanSkriningChatFullPage extends StatelessWidget {
+  final String namaPasien;
+  final String timeFormatted;
+  final ChatDocMap data;
+  final bool isEnded;
+  final Future<void> Function(String saran) onKirimSaranKeChat;
+
+  const _LaporanSkriningChatFullPage({
+    required this.namaPasien,
+    required this.timeFormatted,
+    required this.data,
+    required this.isEnded,
+    required this.onKirimSaranKeChat,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final String laporanText = (data['text'] ?? '').toString().trim();
+    final String rawRisiko =
+    (data['tingkatRisiko'] ?? 'Positif Diabetes').toString().trim();
+    final bool isPositif = rawRisiko.toLowerCase().contains('positif') ||
+        rawRisiko.toLowerCase().contains('tinggi') ||
+        laporanText.toLowerCase().contains('positif diabetes');
+
+    final String fileName = (data['fileName'] ??
+        'Hasil_Skrining_Diabetes_${namaPasien.split(' ').first}.pdf')
+        .toString();
+
+    final List<String> lines = laporanText
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final List<String> metaLines = <String>[];
+    final List<IndicatorItemMap> daftarIndikator = <IndicatorItemMap>[];
+    int jumlahYa = 0;
+
+    for (final line in lines) {
+      final lower = line.toLowerCase();
+      if (lower.startsWith('laporan hasil skrining') ||
+          lower.startsWith('detail jawaban indikator')) {
+        continue;
+      }
+
+      final bool isNumberedIndicator =
+      RegExp(r'^\d+[\.\)]\s*').hasMatch(line);
+
+      if (isNumberedIndicator) {
+        String label = line;
+        String value = '';
+        final colonIdx = line.lastIndexOf(':');
+        if (colonIdx != -1 && colonIdx < line.length - 1) {
+          label = line.substring(0, colonIdx).trim();
+          value = line.substring(colonIdx + 1).trim();
+        }
+        if (value.toLowerCase() == 'ya') {
+          jumlahYa++;
+        }
+        daftarIndikator.add(<String, String>{
+          'label': label,
+          'value': value,
+        });
+      } else {
+        metaLines.add(line.startsWith('•') ? line.substring(1).trim() : line);
+      }
+    }
+
+    final String catatanKlinisSingkat = isPositif
+        ? 'Terdeteksi indikasi risiko tinggi diabetes ($jumlahYa indikator "Ya"). Disarankan melakukan pemeriksaan gula darah puasa (GDP), HbA1c, serta evaluasi lanjutan di fasilitas kesehatan.'
+        : 'Hasil skrining menunjukkan risiko rendah ($jumlahYa indikator "Ya"). Tetap pertahankan pola makan seimbang, aktivitas fisik rutin, dan pemantauan berkala.';
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0.5,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A)),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Laporan Hasil Skrining',
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            Text(
+              'Tinjauan lengkap dokumen skrining pasien',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Salin Ringkasan',
+            icon: const Icon(Icons.copy_rounded,
+                color: Color(0xFF4F46E5), size: 20),
+            onPressed: () async {
+              await Clipboard.setData(
+                ClipboardData(text: '$fileName\n\n$laporanText'),
+              );
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Isi laporan skrining disalin ke clipboard.'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+      body: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEE2E2),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.picture_as_pdf_rounded,
+                      color: Color(0xFFDC2626),
+                      size: 25,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        fileName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Pasien: $namaPasien • $timeFormatted WIB',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isPositif
+                        ? const Color(0xFFFEE2E2)
+                        : const Color(0xFFDCFCE7),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    isPositif ? 'POSITIF' : 'NEGATIF',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color: isPositif
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF15803D),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'RINGKASAN IDENTITAS & KLASIFIKASI',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.7,
+                    color: Color(0xFF4F46E5),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (metaLines.isNotEmpty)
+                  ...metaLines.map(
+                        (m) => Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Text(
+                        m,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    'Nama: $namaPasien\nStatus Evaluasi: $rawRisiko',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                if (daftarIndikator.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.fact_check_rounded,
+                            size: 17, color: Color(0xFF4338CA)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Indikator Terjawab "Ya": $jumlahYa dari ${daftarIndikator.length} pertanyaan',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF3730A3),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isPositif
+                        ? const Color(0xFFFEF2F2)
+                        : const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isPositif
+                          ? const Color(0xFFFECACA)
+                          : const Color(0xFFBBF7D0),
+                    ),
+                  ),
+                  child: Text(
+                    catatanKlinisSingkat,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.4,
+                      fontWeight: FontWeight.w600,
+                      color: isPositif
+                          ? const Color(0xFF991B1B)
+                          : const Color(0xFF166534),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (daftarIndikator.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Rincian Jawaban Indikator Skrining',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: daftarIndikator.length,
+                separatorBuilder: (_, __) => const Divider(
+                  height: 1,
+                  color: Color(0xFFF1F5F9),
+                ),
+                itemBuilder: (context, idx) {
+                  final item = daftarIndikator[idx];
+                  final String label = item['label'] ?? '';
+                  final String val = item['value'] ?? '';
+                  final bool isYa = val.toLowerCase() == 'ya';
+
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1E293B),
+                            ),
+                          ),
+                        ),
+                        if (val.isNotEmpty) ...[
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isYa
+                                  ? const Color(0xFFFEE2E2)
+                                  : const Color(0xFFDCFCE7),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Text(
+                              val,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: isYa
+                                    ? const Color(0xFFB91C1C)
+                                    : const Color(0xFF15803D),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 10,
+                offset: const Offset(0, -3),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text(
+                    'Kembali ke Chat',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ),
+              if (!isEnded) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      final String pesanSaran = isPositif
+                          ? 'Halo $namaPasien, saya sudah meninjau laporan skrining Anda ($jumlahYa indikator "Ya"). Mohon perhatikan gejala yang muncul dan pertimbangkan pemeriksaan gula darah lanjutan.'
+                          : 'Halo $namaPasien, saya sudah meninjau laporan skrining Anda. Hasil saat ini tergolong risiko rendah, tetap jaga pola hidup sehat dan pantau kondisi secara berkala.';
+                      await onKirimSaranKeChat(pesanSaran);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                    icon: const Icon(Icons.send_rounded,
+                        size: 16, color: Colors.white),
+                    label: const Text(
+                      'Kirim Saran',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
