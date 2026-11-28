@@ -74,6 +74,54 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
     return 'Lampiran hasil skrining pasien';
   }
 
+  String _bersihkanBarisCuplikan(String rawLine) {
+    var cleaned = rawLine.trim();
+    cleaned = cleaned.replaceFirst(RegExp(r'^[•\-\*]+\s*'), '');
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^(nama|usia|umur|jenis kelamin)\s*:\s*', caseSensitive: false),
+      '',
+    );
+    cleaned = cleaned.replaceAll(RegExp(r'\s*[•|]+\s*'), ' • ');
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return cleaned;
+  }
+
+  String _extractCuplikanRingkas(String laporanText) {
+    final lines = laporanText
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return 'Ringkasan hasil skrining mandiri pasien';
+
+    final meaningful = <String>[];
+    for (final line in lines) {
+      final upper = line.toUpperCase();
+      if (upper == 'LAPORAN HASIL SKRINING MANDIRI' ||
+          upper == 'ID_SCREENING_HASIL' ||
+          upper.startsWith('DETAIL JAWABAN')) {
+        continue;
+      }
+      if (RegExp(r'^nama\s*:', caseSensitive: false).hasMatch(
+        line.replaceFirst(RegExp(r'^[•\-\*]+\s*'), ''),
+      )) {
+        continue;
+      }
+
+      final clean = _bersihkanBarisCuplikan(line);
+      if (clean.isNotEmpty) {
+        meaningful.add(clean);
+      }
+      if (meaningful.length >= 2) break;
+    }
+
+    if (meaningful.isEmpty) {
+      final fallback = _bersihkanBarisCuplikan(lines.first);
+      return fallback.isNotEmpty ? fallback : 'Laporan hasil skrining mandiri';
+    }
+    return meaningful.join(' • ');
+  }
+
   bool _isPositiveResult(String tingkatRisiko, String laporanText) {
     final gabungan = '$tingkatRisiko $laporanText'.toLowerCase();
     return gabungan.contains('positif') ||
@@ -92,7 +140,17 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
       'user_id',
     ]) {
       final val = data[key]?.toString().trim();
-      if (val != null && val.isNotEmpty) return val;
+      if (val != null && val.isNotEmpty) {
+        if (val.toUpperCase().startsWith('ID_USER_')) {
+          final cleaned =
+          val.substring('ID_USER_'.length).replaceAll('_', ' ').trim();
+          if (cleaned.isNotEmpty) {
+            return cleaned[0].toUpperCase() +
+                cleaned.substring(1).toLowerCase();
+          }
+        }
+        return val;
+      }
     }
     for (final line in laporanText.split('\n')) {
       final cleanLine = line.trim();
@@ -179,11 +237,11 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF312E81), Color(0xFF4F46E5)],
+          colors: [Color(0xFF312E81), Color(0xFF4F46E5), Color(0xFF6366F1)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF4F46E5).withValues(alpha: 0.22),
@@ -253,8 +311,8 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.11),
-          borderRadius: BorderRadius.circular(14),
+          color: Colors.white.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(15),
         ),
         child: Column(
           children: [
@@ -305,7 +363,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
           final bool selected = _selectedFilter == key;
 
           Color activeColor = const Color(0xFF4F46E5);
-          if (key == 'Positif') activeColor = Colors.redAccent;
+          if (key == 'Positif') activeColor = const Color(0xFFE11D48);
           if (key == 'Negatif') activeColor = const Color(0xFF059669);
 
           return Padding(
@@ -322,7 +380,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                 color: selected ? Colors.white : const Color(0xFF475569),
               ),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 side: BorderSide(
                   color: selected ? activeColor : const Color(0xFFE2E8F0),
                 ),
@@ -445,7 +503,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
 
           return ListView(
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
               _buildSummaryHeader(
                 pdfDocs.length,
@@ -457,8 +515,14 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
               Container(
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: TextField(
                   onChanged: (val) => setState(() => _searchQuery = val),
@@ -469,7 +533,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                     prefixIcon: Icon(Icons.search_rounded,
                         color: Color(0xFF4F46E5), size: 20),
                     border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
+                    contentPadding: EdgeInsets.symmetric(vertical: 13),
                   ),
                 ),
               ),
@@ -486,8 +550,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                   padding: const EdgeInsets.all(28),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    borderRadius: BorderRadius.circular(22),
                   ),
                   child: Column(
                     children: [
@@ -525,196 +588,241 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                       'Hasil_Skrining_${namaPasien.replaceAll(' ', '_')}.pdf')
                       .toString();
 
+                  final Color accentColor = isPositif
+                      ? const Color(0xFFE11D48)
+                      : const Color(0xFF059669);
+                  final Color badgeBg = isPositif
+                      ? const Color(0xFFFFE4E6)
+                      : const Color(0xFFD1FAE5);
+                  final String cuplikan = _extractCuplikanRingkas(laporanText);
+
                   return Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(15),
+                    margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isPositif
-                            ? Colors.redAccent.withValues(alpha: 0.35)
-                            : const Color(0xFFE2E8F0),
-                        width: isPositif ? 1.3 : 1.0,
-                      ),
+                      borderRadius: BorderRadius.circular(22),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.03),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+                          blurRadius: 12,
+                          offset: const Offset(0, 5),
                         ),
                       ],
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(color: accentColor, width: 4.5),
+                          ),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(14, 15, 15, 15),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: isPositif
+                                          ? [
+                                        const Color(0xFFFFE4E6),
+                                        const Color(0xFFFECDD3),
+                                      ]
+                                          : [
+                                        const Color(0xFFD1FAE5),
+                                        const Color(0xFFA7F3D0),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                    borderRadius: BorderRadius.circular(15),
+                                  ),
+                                  child: Icon(
+                                    Icons.picture_as_pdf_rounded,
+                                    color: accentColor,
+                                    size: 23,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        namaPasien,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        fileName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF4F46E5),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        waktuKirim,
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: badgeBg,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    isPositif ? 'Positif' : 'Negatif',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: accentColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
                             Container(
-                              padding: const EdgeInsets.all(11),
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
-                                color: isPositif
-                                    ? const Color(0xFFFEE2E2)
-                                    : const Color(0xFFDCFCE7),
+                                color: const Color(0xFFF8FAFC),
                                 borderRadius: BorderRadius.circular(14),
                               ),
-                              child: Icon(
-                                Icons.picture_as_pdf_rounded,
-                                color: isPositif
-                                    ? Colors.redAccent
-                                    : const Color(0xFF059669),
-                                size: 24,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    namaPasien,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w900,
-                                      color: Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    fileName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF4F46E5),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    waktuKirim,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: isPositif
-                                    ? const Color(0xFFFEE2E2)
-                                    : const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                isPositif ? 'Positif' : 'Negatif',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: isPositif
-                                      ? const Color(0xFFB91C1C)
-                                      : const Color(0xFF15803D),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            laporanText,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF475569),
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
                               child: Row(
                                 children: [
                                   Icon(
-                                    isVerified
-                                        ? Icons.verified_rounded
-                                        : Icons.pending_actions_rounded,
-                                    size: 14,
-                                    color: isVerified
-                                        ? const Color(0xFF059669)
-                                        : Colors.orange.shade700,
+                                    Icons.description_outlined,
+                                    size: 15,
+                                    color: accentColor,
                                   ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
+                                  const SizedBox(width: 8),
+                                  Expanded(
                                     child: Text(
-                                      isVerified
-                                          ? 'Terverifikasi Dokter'
-                                          : 'Menunggu Verifikasi',
+                                      cuplikan,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        color: isVerified
-                                            ? const Color(0xFF059669)
-                                            : Colors.orange.shade800,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF334155),
                                       ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            ElevatedButton.icon(
-                              onPressed: () => _bukaHalamanDetailPdf(
-                                context,
-                                docRef: docSnapshot.reference,
-                                data: data,
-                                namaPasien: namaPasien,
-                                isPositif: isPositif,
-                                tingkatRisiko: tingkatRisiko,
-                                waktuKirim: waktuKirim,
-                                fileName: fileName,
-                              ),
-                              icon: const Icon(Icons.open_in_new_rounded,
-                                  size: 15, color: Colors.white),
-                              label: const Text(
-                                'Buka PDF',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
+                            const SizedBox(height: 13),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: isVerified
+                                          ? const Color(0xFFECFDF5)
+                                          : const Color(0xFFFFFBEB),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          isVerified
+                                              ? Icons.verified_rounded
+                                              : Icons.pending_actions_rounded,
+                                          size: 13.5,
+                                          color: isVerified
+                                              ? const Color(0xFF059669)
+                                              : Colors.orange.shade700,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            isVerified
+                                                ? 'Terverifikasi Dokter'
+                                                : 'Menunggu Verifikasi',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: isVerified
+                                                  ? const Color(0xFF047857)
+                                                  : Colors.orange.shade800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF4F46E5),
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 8),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                                const SizedBox(width: 10),
+                                ElevatedButton.icon(
+                                  onPressed: () => _bukaHalamanDetailPdf(
+                                    context,
+                                    docRef: docSnapshot.reference,
+                                    data: data,
+                                    namaPasien: namaPasien,
+                                    isPositif: isPositif,
+                                    tingkatRisiko: tingkatRisiko,
+                                    waktuKirim: waktuKirim,
+                                    fileName: fileName,
+                                  ),
+                                  icon: const Icon(Icons.open_in_new_rounded,
+                                      size: 15, color: Colors.white),
+                                  label: const Text(
+                                    'Buka PDF',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF4F46E5),
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 9),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   );
                 }),
@@ -847,25 +955,30 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
-          // Header Info File
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: Colors.red.shade50,
-                    borderRadius: BorderRadius.circular(14),
+                    color: const Color(0xFFFFE4E6),
+                    borderRadius: BorderRadius.circular(15),
                   ),
                   child: const Icon(
                     Icons.picture_as_pdf_rounded,
-                    color: Colors.redAccent,
+                    color: Color(0xFFE11D48),
                     size: 24,
                   ),
                 ),
@@ -900,18 +1013,15 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
             ),
           ),
           const SizedBox(height: 14),
-
-          // Kartu Utama Resume Skrining
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.03),
-                  blurRadius: 10,
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                  blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
               ],
@@ -955,8 +1065,8 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                             horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: widget.isPositif
-                              ? const Color(0xFFFEE2E2)
-                              : const Color(0xFFDCFCE7),
+                              ? const Color(0xFFFFE4E6)
+                              : const Color(0xFFD1FAE5),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
@@ -968,8 +1078,8 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                             fontSize: 9.5,
                             fontWeight: FontWeight.w900,
                             color: widget.isPositif
-                                ? const Color(0xFFB91C1C)
-                                : const Color(0xFF15803D),
+                                ? const Color(0xFFBE123C)
+                                : const Color(0xFF047857),
                           ),
                         ),
                       ),
@@ -1009,7 +1119,7 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
                           color: widget.isPositif
-                              ? Colors.redAccent
+                              ? const Color(0xFFE11D48)
                               : const Color(0xFF059669),
                         ),
                       ),
@@ -1033,12 +1143,12 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 7),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 9),
+                        horizontal: 13, vertical: 10),
                     decoration: BoxDecoration(
                       color: isBullet
                           ? const Color(0xFFF8FAFC)
                           : const Color(0xFFEEF2FF),
-                      borderRadius: BorderRadius.circular(11),
+                      borderRadius: BorderRadius.circular(13),
                     ),
                     child: Text(
                       baris,
@@ -1055,14 +1165,18 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
             ),
           ),
           const SizedBox(height: 14),
-
-          // Kartu Catatan Dokter
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1088,7 +1202,7 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                     fillColor: const Color(0xFFF8FAFC),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      borderSide: BorderSide.none,
                     ),
                   ),
                 ),
