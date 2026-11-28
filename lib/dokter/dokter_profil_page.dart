@@ -29,10 +29,22 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
     final str = rawBase64.toString().trim();
     if (str.isEmpty) return null;
     try {
-      return base64Decode(str);
+      final cleaned = str.contains(',') ? str.split(',').last : str;
+      return base64Decode(cleaned);
     } catch (_) {
       return null;
     }
+  }
+
+  String _formatReviewDate(dynamic rawTs) {
+    if (rawTs is! Timestamp) return 'Baru saja';
+    final dt = rawTs.toDate();
+    final d = dt.day.toString().padLeft(2, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final y = dt.year.toString();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$d/$m/$y • $hh:$mm';
   }
 
   Widget _buildAvatarWidget({
@@ -226,6 +238,161 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
     );
   }
 
+  Widget _buildUlasanPasienSection() {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(_activeDoctorId)
+          .collection('reviews')
+          .snapshots(),
+      builder: (context, reviewSnapshot) {
+        final docs = reviewSnapshot.data?.docs.toList() ?? [];
+        docs.sort((a, b) {
+          final mapA = a.data() as Map<String, dynamic>? ?? {};
+          final mapB = b.data() as Map<String, dynamic>? ?? {};
+          final tsA = mapA['createdAt'];
+          final tsB = mapB['createdAt'];
+          if (tsA is Timestamp && tsB is Timestamp) {
+            return tsB.compareTo(tsA);
+          }
+          if (tsA is Timestamp) return -1;
+          if (tsB is Timestamp) return 1;
+          return 0;
+        });
+
+        final recentDocs = docs.take(5).toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Ulasan Pasien Terbaru',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                Container(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${docs.length} Ulasan',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (recentDocs.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: const Text(
+                  'Belum ada ulasan dari pasien setelah sesi konsultasi.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              )
+            else
+              ...recentDocs.map((doc) {
+                final item = doc.data() as Map<String, dynamic>? ?? {};
+                final String namaPasien =
+                (item['namaUser'] ?? item['userId'] ?? 'Pasien').toString();
+                final int bintang =
+                    int.tryParse(item['rating']?.toString() ?? '5') ?? 5;
+                final String komentar = (item['ulasan'] ?? '').toString().trim();
+                final String waktu = _formatReviewDate(item['createdAt']);
+
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              namaPasien,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(5, (idx) {
+                              return Icon(
+                                idx < bintang
+                                    ? Icons.star_rounded
+                                    : Icons.star_border_rounded,
+                                color: Colors.amber,
+                                size: 16,
+                              );
+                            }),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        waktu,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xFF94A3B8),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (komentar.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          komentar,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF334155),
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -243,31 +410,33 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
                 : <String, dynamic>{};
 
             final String nama =
-            (data['nama'] ?? 'dr. Amanda Putri, Sp.PD').toString();
+            (data['nama'] ?? 'Dokter Terdaftar').toString();
             final String spesialis =
             (data['spesialis'] ?? 'Dokter Spesialis Penyakit Dalam')
                 .toString();
             final String almamater =
-            (data['almamater'] ?? data['pendidikan'] ?? 'FK UI').toString();
-            final String pengalaman = (data['pengalamanTahun'] ??
-                data['pengalaman'] ??
-                '5')
+            (data['almamater'] ?? data['pendidikan'] ?? 'FK').toString();
+            final String pengalaman =
+            (data['pengalamanTahun'] ?? data['pengalaman'] ?? '0')
                 .toString();
-            final String rating = (data['rating'] ?? '4.9').toString();
-            final String ulasan = (data['ulasan'] ?? '348').toString();
+            final int jumlahUlasan =
+                int.tryParse(data['ulasan']?.toString() ?? '0') ?? 0;
+            final String rating = jumlahUlasan > 0
+                ? (data['rating'] ?? '0.0').toString()
+                : '0.0';
+            final String ulasan = jumlahUlasan.toString();
             final String skriningCount =
-            (data['totalSkrining'] ?? '186+').toString();
-            final String sip = (data['sip'] ?? '446/SIP/2024').toString();
-            final String str =
-            (data['str'] ?? '33.1.1.100.2.21.09876').toString();
-            final String klinikUtama = (data['klinikUtama'] ??
-                'Rumah Sakit Perkebunan Jember Klinik')
-                .toString();
+            (data['totalSkrining'] ?? '0').toString();
+            final String sip = (data['sip'] ?? '-').toString();
+            final String str = (data['str'] ?? '-').toString();
+            final String klinikUtama =
+            (data['klinikUtama'] ?? 'Fasyankes Mitra').toString();
             final String tentangDokter = (data['deskripsi'] ??
                 data['tentangDokter'] ??
-                'Spesialis penyakit dalam berpengalaman menangani kasus metabolik.')
+                'Informasi profil dokter belum ditambahkan.')
                 .toString();
-            final Uint8List? photoBytes = _decodePhotoBase64(data['photoBase64']);
+            final Uint8List? photoBytes =
+            _decodePhotoBase64(data['photoBase64']);
             final String? photoUrl = data['photoUrl']?.toString();
 
             return SingleChildScrollView(
@@ -540,7 +709,8 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
                       ),
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
-                          color: const Color(0xFF3B82F6).withValues(alpha: 0.15)),
+                          color:
+                          const Color(0xFF3B82F6).withValues(alpha: 0.15)),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.02),
@@ -580,6 +750,9 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 18),
+
+                  _buildUlasanPasienSection(),
                   const SizedBox(height: 24),
 
                   Center(
@@ -729,38 +902,40 @@ class _DokterEditProfilPageState extends State<DokterEditProfilPage> {
     super.initState();
     final d = widget.initialData;
     _namaCtrl = TextEditingController(
-      text: (d['nama'] ?? 'dr. Amanda Putri, Sp.PD').toString(),
+      text: (d['nama'] ?? 'Dokter Terdaftar').toString(),
     );
     _spesialisCtrl = TextEditingController(
       text: (d['spesialis'] ?? 'Dokter Spesialis Penyakit Dalam').toString(),
     );
     _almamaterCtrl = TextEditingController(
-      text: (d['almamater'] ?? d['pendidikan'] ?? 'FK UI').toString(),
+      text: (d['almamater'] ?? d['pendidikan'] ?? 'FK').toString(),
     );
     _pengalamanCtrl = TextEditingController(
-      text: (d['pengalamanTahun'] ?? d['pengalaman'] ?? '5').toString(),
+      text: (d['pengalamanTahun'] ?? d['pengalaman'] ?? '0').toString(),
     );
     _tentangCtrl = TextEditingController(
       text: (d['deskripsi'] ??
           d['tentangDokter'] ??
-          'Spesialis penyakit dalam berpengalaman menangani kasus metabolik.')
+          'Informasi profil dokter belum ditambahkan.')
           .toString(),
     );
     _sipCtrl = TextEditingController(
-      text: (d['sip'] ?? '446/SIP/2024').toString(),
+      text: (d['sip'] ?? '-').toString(),
     );
     _strCtrl = TextEditingController(
-      text: (d['str'] ?? '33.1.1.100.2.21.09876').toString(),
+      text: (d['str'] ?? '-').toString(),
     );
     _klinikCtrl = TextEditingController(
-      text: (d['klinikUtama'] ?? 'Rumah Sakit Perkebunan Jember Klinik')
-          .toString(),
+      text: (d['klinikUtama'] ?? 'Fasyankes Mitra').toString(),
     );
 
     final rawB64 = d['photoBase64'];
     if (rawB64 != null && rawB64.toString().trim().isNotEmpty) {
       try {
-        _photoBytes = base64Decode(rawB64.toString().trim());
+        final cleaned = rawB64.toString().contains(',')
+            ? rawB64.toString().split(',').last
+            : rawB64.toString().trim();
+        _photoBytes = base64Decode(cleaned);
       } catch (_) {
         _photoBytes = null;
       }
@@ -1001,9 +1176,9 @@ class _DokterEditProfilPageState extends State<DokterEditProfilPage> {
         children: [
           Container(
             padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 colors: [Color(0xFF4F46E5), Color(0xFF06B6D4)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
