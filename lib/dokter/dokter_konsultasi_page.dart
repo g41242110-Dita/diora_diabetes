@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dokter_room_chat_page.dart';
 import 'dokter_riwayat_konsultasi_page.dart';
 import 'dokter_jadwal_praktik_page.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 typedef KonsulDocMap = Map<String, dynamic>;
 
@@ -95,6 +96,44 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     return '${_formatJam(breakStart)} - ${_formatJam(breakEnd)} WIB';
   }
 
+  bool _isSlotSudahLewat(
+      String jamSlot, DateTime selectedDate, int shiftJamMulai) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final chosen =
+    DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+
+    if (chosen.isBefore(today)) return true;
+    if (chosen.isAfter(today)) return false;
+
+    try {
+      final parts = jamSlot.split('-');
+      if (parts.length < 2) return false;
+
+      final startStr = parts[0].trim().replaceAll('.', ':');
+      final endStr = parts[1].trim().replaceAll('.', ':');
+      final startParts = startStr.split(':');
+      final endParts = endStr.split(':');
+
+      final int startH = int.parse(startParts[0]);
+      final int endH = int.parse(endParts[0]);
+      final int endM = int.parse(endParts[1]);
+
+      DateTime endDateTime = DateTime(now.year, now.month, now.day, endH, endM);
+
+      // Penanganan shift malam lintas tengah malam (misal 23.00 - 07.00)
+      if (shiftJamMulai >= 18 && (startH < shiftJamMulai || endH < startH)) {
+        endDateTime = endDateTime.add(const Duration(days: 1));
+      } else if (endH < startH) {
+        endDateTime = endDateTime.add(const Duration(days: 1));
+      }
+
+      return now.isAfter(endDateTime);
+    } catch (_) {
+      return false;
+    }
+  }
+
   List<String> _generateShiftSlots(int jamMulai, int jamSelesai) {
     final List<String> slots = [];
     final int breakHour = _getBreakHour(jamMulai);
@@ -151,11 +190,17 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     );
   }
 
-  void _openChat(String namaPasien, String jamSlot, String tanggalIso) {
+  void _openChat(
+      String namaPasien,
+      String jamSlot,
+      String tanggalIso, {
+        String? existingRoomId,
+      }) {
     final String cleanPasien = namaPasien.trim();
     final String cleanJam = jamSlot.replaceAll(' ', '');
-    final String roomId =
-        '${cleanPasien}_${widget.doctorId}_${tanggalIso}_$cleanJam';
+    final String roomId = (existingRoomId != null && existingRoomId.isNotEmpty)
+        ? existingRoomId
+        : '${cleanPasien}_${widget.doctorId}_${tanggalIso}_$cleanJam';
 
     Navigator.push(
       context,
@@ -169,6 +214,45 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
           tanggalBooking: tanggalIso,
         ),
       ),
+    );
+  }
+
+  Widget _buildPasienAvatarRealTime({
+    required String namaPasien,
+    double radius = 22,
+    bool isMuted = false,
+  }) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: _firestore.collection('users').snapshots(),
+      builder: (context, userSnap) {
+        String? pasienPhoto;
+        final String targetNama = namaPasien.trim().toLowerCase();
+
+        if (userSnap.hasData && targetNama.isNotEmpty) {
+          for (final doc in userSnap.data!.docs) {
+            final map = doc.data() as KonsulDocMap? ?? {};
+            final String dbNama =
+            (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            if (dbNama == targetNama || dbNama.contains(targetNama)) {
+              pasienPhoto = extractRawPhotoData(map);
+              if (pasienPhoto != null) break;
+            }
+          }
+        }
+
+        return buildUniversalCircleAvatar(
+          rawPhoto: pasienPhoto,
+          fallbackLabel: namaPasien,
+          radius: radius,
+          backgroundColor:
+          isMuted ? const Color(0xFFE2E8F0) : const Color(0xFFEEF2FF),
+          accentColor:
+          isMuted ? const Color(0xFF64748B) : const Color(0xFF4F46E5),
+        );
+      },
     );
   }
 
@@ -283,8 +367,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     required int jamSelesai,
     required int totalSlot,
     required int totalBooked,
+    required int totalTersediaAktif,
   }) {
-    final int tersedia = (totalSlot - totalBooked).clamp(0, totalSlot);
     final double progress = totalSlot > 0 ? (totalBooked / totalSlot) : 0.0;
 
     return Container(
@@ -410,7 +494,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
               _buildStatBox(
                   'Terbooked', '$totalBooked', const Color(0xFFFDE047)),
               const SizedBox(width: 8),
-              _buildStatBox('Tersedia', '$tersedia', const Color(0xFF6EE7B7)),
+              _buildStatBox(
+                  'Tersedia', '$totalTersediaAktif', const Color(0xFF6EE7B7)),
             ],
           ),
           const SizedBox(height: 12),
@@ -510,19 +595,71 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
   }
 
   Widget _buildBookedPatientCard(
-      String jamSlot, KonsulDocMap pasienData, String tanggalIso) {
+      String jamSlot,
+      KonsulDocMap pasienData,
+      String tanggalIso,
+      List<QueryDocumentSnapshot> chatRooms,
+      ) {
     final String namaPasien =
     (pasienData['user_id'] ?? pasienData['bookedByUserId'] ?? 'Pasien')
         .toString();
+    final String cleanPasien = namaPasien.trim();
+    final String cleanJam = jamSlot.replaceAll(' ', '');
+    final String docId = widget.doctorId.trim();
+
+    final String primaryRoomId = '${cleanPasien}_${docId}_${tanggalIso}_$cleanJam';
+    final String legacyRoomId = '${cleanPasien}_${docId}_$cleanJam';
+
+    bool isEnded = pasienData['isEnded'] == true;
+    bool hasSummary = false;
+    String? matchedRoomId;
+
+    for (final roomDoc in chatRooms) {
+      final id = roomDoc.id;
+      final bool isMatch = id == primaryRoomId ||
+          id == legacyRoomId ||
+          (id.toLowerCase().startsWith(cleanPasien.toLowerCase()) &&
+              id.split('_').contains(docId) &&
+              id.contains(cleanJam));
+      if (isMatch) {
+        matchedRoomId = id;
+        final roomMap = roomDoc.data() as KonsulDocMap? ?? {};
+        if (roomMap['isEnded'] == true) {
+          isEnded = true;
+        }
+        final String diagnosa =
+        (roomMap['diagnosa'] ?? '').toString().trim();
+        if (roomMap['hasSummary'] == true || diagnosa.isNotEmpty) {
+          hasSummary = true;
+        }
+        break;
+      }
+    }
+
+    final Color statusColor = isEnded
+        ? (hasSummary ? const Color(0xFF475569) : const Color(0xFFD97706))
+        : const Color(0xFF059669);
+    final IconData statusIcon = isEnded
+        ? (hasSummary
+        ? Icons.task_alt_rounded
+        : Icons.pending_actions_rounded)
+        : Icons.verified_rounded;
+    final String statusLabel = isEnded
+        ? (hasSummary
+        ? 'Selesai Konsultasi'
+        : 'Selesai • Lengkapi Ringkasan')
+        : 'Terkonfirmasi Booking';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isEnded ? const Color(0xFFF8FAFC) : Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: const Color(0xFF6366F1).withValues(alpha: 0.4),
+          color: isEnded
+              ? const Color(0xFFCBD5E1)
+              : const Color(0xFF6366F1).withValues(alpha: 0.4),
           width: 1.4,
         ),
         boxShadow: [
@@ -535,14 +672,10 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(11),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEEF2FF),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(Icons.person_rounded,
-                color: Color(0xFF4F46E5), size: 24),
+          _buildPasienAvatarRealTime(
+            namaPasien: namaPasien,
+            radius: 22,
+            isMuted: isEnded,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -553,7 +686,9 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                   padding:
                   const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF4F46E5),
+                    color: isEnded
+                        ? const Color(0xFF64748B)
+                        : const Color(0xFF4F46E5),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -570,24 +705,29 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                   namaPasien,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
+                    color: isEnded
+                        ? const Color(0xFF334155)
+                        : const Color(0xFF0F172A),
                   ),
                 ),
                 const SizedBox(height: 2),
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.verified_rounded,
-                        size: 13, color: Color(0xFF059669)),
-                    SizedBox(width: 4),
-                    Text(
-                      'Terkonfirmasi Booking',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF059669),
+                    Icon(statusIcon, size: 13, color: statusColor),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: statusColor,
+                        ),
                       ),
                     ),
                   ],
@@ -597,18 +737,31 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
           ),
           const SizedBox(width: 8),
           ElevatedButton.icon(
-            onPressed: () => _openChat(namaPasien, jamSlot, tanggalIso),
-            icon: const Icon(Icons.chat_rounded, size: 15, color: Colors.white),
-            label: const Text(
-              'Chat',
-              style: TextStyle(
+            onPressed: () => _openChat(
+              namaPasien,
+              jamSlot,
+              tanggalIso,
+              existingRoomId: matchedRoomId,
+            ),
+            icon: Icon(
+              isEnded ? Icons.assignment_turned_in_rounded : Icons.chat_rounded,
+              size: 15,
+              color: Colors.white,
+            ),
+            label: Text(
+              isEnded ? 'Ringkasan' : 'Chat',
+              style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
                 color: Colors.white,
               ),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF4F46E5),
+              backgroundColor: isEnded
+                  ? (hasSummary
+                  ? const Color(0xFF0D9488)
+                  : const Color(0xFFD97706))
+                  : const Color(0xFF4F46E5),
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               shape: RoundedRectangleBorder(
@@ -621,13 +774,19 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     );
   }
 
-  Widget _buildAvailableSlotTile(String jamSlot) {
+  Widget _buildAvailableSlotTile(String jamSlot, int jamMulai) {
+    final bool sudahLewat = _isSlotSudahLewat(jamSlot, _selectedDate, jamMulai);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: sudahLewat ? const Color(0xFFF8FAFC) : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: sudahLewat
+              ? const Color(0xFFE2E8F0)
+              : const Color(0xFFCBD5E1),
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.02),
@@ -645,18 +804,22 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
               Container(
                 width: 8,
                 height: 8,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF10B981),
+                decoration: BoxDecoration(
+                  color: sudahLewat
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF10B981),
                   shape: BoxShape.circle,
                 ),
               ),
               const SizedBox(width: 6),
-              const Text(
-                'Tersedia',
+              Text(
+                sudahLewat ? 'Sudah Lewat' : 'Tersedia',
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF059669),
+                  color: sudahLewat
+                      ? const Color(0xFF64748B)
+                      : const Color(0xFF059669),
                 ),
               ),
             ],
@@ -664,16 +827,20 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
           const SizedBox(height: 6),
           Text(
             jamSlot,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w900,
-              color: Color(0xFF0F172A),
+              color: sudahLewat
+                  ? const Color(0xFF94A3B8)
+                  : const Color(0xFF0F172A),
+              decoration:
+              sudahLewat ? TextDecoration.lineThrough : TextDecoration.none,
             ),
           ),
           const SizedBox(height: 2),
-          const Text(
-            'Menunggu pasien',
-            style: TextStyle(
+          Text(
+            sudahLewat ? 'Tidak terpesan' : 'Menunggu pasien',
+            style: const TextStyle(
               fontSize: 10,
               color: Color(0xFF94A3B8),
               fontWeight: FontWeight.w600,
@@ -806,7 +973,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
         ],
       ),
       body: StreamBuilder<DocumentSnapshot>(
-        stream: _firestore.collection('doctors').doc(widget.doctorId).snapshots(),
+        stream:
+        _firestore.collection('doctors').doc(widget.doctorId).snapshots(),
         builder: (context, doctorSnapshot) {
           if (doctorSnapshot.connectionState == ConnectionState.waiting &&
               !doctorSnapshot.hasData) {
@@ -824,8 +992,7 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
           final KonsulDocMap jadwalShift =
               (doctorData['jadwal_shift'] as KonsulDocMap?) ?? {};
 
-          final shiftHariIni =
-          jadwalShift[hariDipilih] as KonsulDocMap?;
+          final shiftHariIni = jadwalShift[hariDipilih] as KonsulDocMap?;
           final bool adaJadwalHariIni = shiftHariIni != null;
           final bool isShiftAktif =
               adaJadwalHariIni && (shiftHariIni['isActive'] == true);
@@ -891,155 +1058,184 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                       final List<String> bookedSlots = allSlots
                           .where((slot) => bookedMap.containsKey(slot))
                           .toList();
-                      final List<String> availableSlots = allSlots
+                      final List<String> unbookedSlots = allSlots
                           .where((slot) => !bookedMap.containsKey(slot))
                           .toList();
+                      final List<String> activeAvailableSlots = unbookedSlots
+                          .where((slot) => !_isSlotSudahLewat(
+                          slot, _selectedDate, jamMulai))
+                          .toList();
 
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildShiftSummaryCard(
-                            hariLabel: hariDipilih,
-                            tanggalLengkap: tanggalLengkap,
-                            namaShift: namaShift,
-                            jamMulai: jamMulai,
-                            jamSelesai: jamSelesai,
-                            totalSlot: allSlots.length,
-                            totalBooked: bookedSlots.length,
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 16),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFFBEB),
-                              borderRadius: BorderRadius.circular(14),
-                              border:
-                              Border.all(color: const Color(0xFFFDE68A)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.coffee_rounded,
-                                    color: Color(0xFFD97706), size: 18),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    'Jam Istirahat Shift: ${_getBreakTimeRange(jamMulai)} (otomatis dikecualikan dari slot booking)',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF92400E),
+                      final List<String> displayedUnbookedSlots =
+                      _filterStatus == 'Tersedia'
+                          ? activeAvailableSlots
+                          : unbookedSlots;
+
+                      return StreamBuilder<QuerySnapshot>(
+                        stream: _firestore.collection('chats').snapshots(),
+                        builder: (context, chatsSnapshot) {
+                          final chatRooms = chatsSnapshot.data?.docs ?? [];
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildShiftSummaryCard(
+                                hariLabel: hariDipilih,
+                                tanggalLengkap: tanggalLengkap,
+                                namaShift: namaShift,
+                                jamMulai: jamMulai,
+                                jamSelesai: jamSelesai,
+                                totalSlot: allSlots.length,
+                                totalBooked: bookedSlots.length,
+                                totalTersediaAktif: activeAvailableSlots.length,
+                              ),
+                              const SizedBox(height: 10),
+                              Container(
+                                margin:
+                                const EdgeInsets.symmetric(horizontal: 16),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFFBEB),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                      color: const Color(0xFFFDE68A)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.coffee_rounded,
+                                        color: Color(0xFFD97706), size: 18),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Jam Istirahat Shift: ${_getBreakTimeRange(jamMulai)} (otomatis dikecualikan dari slot booking)',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF92400E),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          _buildFilterChips(
-                            allSlots.length,
-                            bookedSlots.length,
-                            availableSlots.length,
-                          ),
-                          const SizedBox(height: 16),
-                          if (_filterStatus != 'Tersedia' &&
-                              bookedSlots.isNotEmpty) ...[
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 16),
-                              child: Text(
-                                'Antrean Pasien Terdaftar',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                                  ],
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            Padding(
-                              padding:
-                              const EdgeInsets.symmetric(horizontal: 16),
-                              child: Column(
-                                children: bookedSlots
-                                    .map((slot) => _buildBookedPatientCard(
-                                    slot, bookedMap[slot]!, tanggalIso))
-                                    .toList(),
+                              const SizedBox(height: 16),
+                              _buildFilterChips(
+                                allSlots.length,
+                                bookedSlots.length,
+                                activeAvailableSlots.length,
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          if (_filterStatus != 'Terbooked') ...[
-                            Padding(
-                              padding:
-                              const EdgeInsets.symmetric(horizontal: 16),
-                              child: Row(
-                                mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
-                                children: [
-                                  const Text(
-                                    'Slot Sesi Tersedia (20 Menit)',
+                              const SizedBox(height: 16),
+                              if (_filterStatus != 'Tersedia' &&
+                                  bookedSlots.isNotEmpty) ...[
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 16),
+                                  child: Text(
+                                    'Antrean Pasien Terdaftar',
                                     style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w900,
                                       color: Color(0xFF0F172A),
                                     ),
                                   ),
-                                  Text(
-                                    '${availableSlots.length} slot',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF64748B),
+                                ),
+                                const SizedBox(height: 10),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  child: Column(
+                                    children: bookedSlots
+                                        .map((slot) => _buildBookedPatientCard(
+                                      slot,
+                                      bookedMap[slot]!,
+                                      tanggalIso,
+                                      chatRooms,
+                                    ))
+                                        .toList(),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+                              if (_filterStatus != 'Terbooked') ...[
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        _filterStatus == 'Tersedia'
+                                            ? 'Slot Sesi Tersedia (20 Menit)'
+                                            : 'Slot Kosong & Terlewat (20 Menit)',
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${displayedUnbookedSlots.length} slot',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                if (displayedUnbookedSlots.isEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(
+                                        horizontal: 16),
+                                    padding: const EdgeInsets.all(18),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        _filterStatus == 'Tersedia'
+                                            ? 'Tidak ada slot tersedia (semua jam sudah lewat atau terisi).'
+                                            : 'Semua slot pada shift ini sudah terisi penuh.',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 16),
+                                    child: GridView.builder(
+                                      shrinkWrap: true,
+                                      physics:
+                                      const NeverScrollableScrollPhysics(),
+                                      itemCount: displayedUnbookedSlots.length,
+                                      gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: 2,
+                                        mainAxisSpacing: 10,
+                                        crossAxisSpacing: 10,
+                                        childAspectRatio: 2.05,
+                                      ),
+                                      itemBuilder: (context, index) {
+                                        return _buildAvailableSlotTile(
+                                            displayedUnbookedSlots[index],
+                                            jamMulai);
+                                      },
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            if (availableSlots.isEmpty)
-                              Container(
-                                margin:
-                                const EdgeInsets.symmetric(horizontal: 16),
-                                padding: const EdgeInsets.all(18),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: const Center(
-                                  child: Text(
-                                    'Semua slot pada shift ini sudah terisi penuh.',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                  ),
-                                ),
-                              )
-                            else
-                              Padding(
-                                padding:
-                                const EdgeInsets.symmetric(horizontal: 16),
-                                child: GridView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: availableSlots.length,
-                                  gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
-                                    mainAxisSpacing: 10,
-                                    crossAxisSpacing: 10,
-                                    childAspectRatio: 2.05,
-                                  ),
-                                  itemBuilder: (context, index) {
-                                    return _buildAvailableSlotTile(
-                                        availableSlots[index]);
-                                  },
-                                ),
-                              ),
-                          ],
-                        ],
+                              ],
+                            ],
+                          );
+                        },
                       );
                     },
                   ),
