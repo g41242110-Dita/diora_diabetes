@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'doctor_model.dart';
 import 'konsultasi_selesai_page.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 class ChatKonsultasiPage extends StatefulWidget {
   final String roomId;
@@ -50,7 +51,62 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
     if (parts.length >= 2 && parts[1].trim().isNotEmpty) {
       return parts[1].trim();
     }
-    return widget.dokterNama.trim();
+    return '';
+  }
+
+  Future<String> _resolveActualDoctorId() async {
+    final String extractedId = _extractDoctorIdFromRoom();
+    if (extractedId.isNotEmpty) {
+      final docSnap = await FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(extractedId)
+          .get();
+      if (docSnap.exists) {
+        return docSnap.id;
+      }
+    }
+
+    final queryByName = await FirebaseFirestore.instance
+        .collection('doctors')
+        .where('nama', isEqualTo: widget.dokterNama.trim())
+        .limit(1)
+        .get();
+
+    if (queryByName.docs.isNotEmpty) {
+      return queryByName.docs.first.id;
+    }
+
+    return extractedId.isNotEmpty ? extractedId : widget.dokterNama.trim();
+  }
+
+  Future<void> _navigateToKonsultasiSelesai() async {
+    final String actualDoctorId = await _resolveActualDoctorId();
+
+    final doctorObj = Doctor(
+      id: actualDoctorId,
+      nama: widget.dokterNama,
+      spesialis: 'Dokter Spesialis',
+      jamMulai: widget.jamMulai,
+      jamSelesai: widget.jamSelesai,
+      isOnline: true,
+      isBusyInChat: false,
+      rating: '0.0',
+      ulasan: '0',
+      deskripsi: '',
+    );
+
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => KonsultasiSelesaiPage(
+          doctor: doctorObj,
+          namaUser: widget.currentUserId,
+          roomId: widget.roomId,
+          currentUserId: widget.currentUserId,
+        ),
+      ),
+    );
   }
 
   Future<List<dynamic>> _ambilDataSkriningUser() async {
@@ -202,7 +258,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
 
       await chatRef.add({
         'senderId': widget.currentUserId,
-        'doctor_id': _extractDoctorIdFromRoom(),
+        'doctor_id': await _resolveActualDoctorId(),
         'namaPasien': nama,
         'text': ringkasanDetail,
         'tingkatRisiko': hasilPrediksi,
@@ -342,37 +398,54 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                   debugPrint('Gagal update status chat: $e');
                 }
 
-                final doctorObj = Doctor(
-                  id: widget.dokterNama,
-                  nama: widget.dokterNama,
-                  spesialis: 'Dokter Spesialis',
-                  jamMulai: widget.jamMulai,
-                  jamSelesai: widget.jamSelesai,
-                  isOnline: true,
-                  isBusyInChat: false,
-                  rating: '4.8',
-                  ulasan: '0',
-                  deskripsi: '',
-                );
-
-                if (!mounted) return;
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => KonsultasiSelesaiPage(
-                      doctor: doctorObj,
-                      namaUser: widget.currentUserId,
-                      roomId: widget.roomId,
-                      currentUserId: widget.currentUserId,
-                    ),
-                  ),
-                );
+                await _navigateToKonsultasiSelesai();
               },
               child: const Text('Ya, Akhiri',
                   style: TextStyle(
                       color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildDoctorHeaderAvatar() {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('doctors').snapshots(),
+      builder: (context, docSnap) {
+        String? resolvedPhoto;
+        final String targetId = _extractDoctorIdFromRoom().trim().toLowerCase();
+        final String targetName = widget.dokterNama.trim().toLowerCase();
+
+        if (docSnap.hasData) {
+          for (final d in docSnap.data!.docs) {
+            final map = d.data() as Map<String, dynamic>? ?? {};
+            final String docIdLower = d.id.trim().toLowerCase();
+            final String namaDb =
+            (map['nama'] ?? '').toString().trim().toLowerCase();
+
+            if ((targetId.isNotEmpty && docIdLower == targetId) ||
+                (targetName.isNotEmpty && namaDb == targetName)) {
+              resolvedPhoto = extractRawPhotoData(map);
+              if (resolvedPhoto != null) break;
+            }
+          }
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(1.5),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+          ),
+          child: buildUniversalCircleAvatar(
+            rawPhoto: resolvedPhoto,
+            fallbackLabel: widget.dokterNama,
+            radius: 18,
+            backgroundColor: const Color(0xFFEEF2FF),
+            accentColor: const Color(0xFF5B4AF4),
+          ),
         );
       },
     );
@@ -516,19 +589,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                       onPressed: () => Navigator.pop(context),
                     ),
                     const SizedBox(width: 12),
-                    Container(
-                      padding: const EdgeInsets.all(1.5),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const CircleAvatar(
-                        radius: 18,
-                        backgroundColor: Color(0xFFEEF2FF),
-                        child: Icon(Icons.person_rounded,
-                            size: 22, color: Color(0xFF5B4AF4)),
-                      ),
-                    ),
+                    _buildDoctorHeaderAvatar(),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -964,23 +1025,51 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                   ],
                 ),
                 child: isEnded
-                    ? Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      vertical: 12, horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Text(
-                    'Sesi konsultasi ini telah berakhir.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF64748B),
+                    ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 10, horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text(
+                        'Sesi konsultasi telah berakhir. Chat ditutup.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF5B4AF4),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          elevation: 0,
+                        ),
+                        onPressed: _navigateToKonsultasiSelesai,
+                        child: const Text(
+                          'Lihat Ringkasan & Beri Rating',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 )
                     : belumMulai
                     ? Container(
