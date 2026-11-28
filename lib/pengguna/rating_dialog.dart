@@ -1,17 +1,19 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'doctor_model.dart';
 
 class RatingDialog extends StatefulWidget {
   final Doctor doctor;
   final String currentUserId;
   final String namaUser;
+  final String roomId;
 
   const RatingDialog({
     super.key,
     required this.doctor,
     required this.currentUserId,
     required this.namaUser,
+    this.roomId = '',
   });
 
   @override
@@ -29,55 +31,100 @@ class _RatingDialogState extends State<RatingDialog> {
     super.dispose();
   }
 
+  Future<DocumentReference> _resolveDoctorDocRef() async {
+    final doctorsCol = FirebaseFirestore.instance.collection('doctors');
+    final String rawId = widget.doctor.id.trim();
+
+    if (rawId.isNotEmpty) {
+      final directSnap = await doctorsCol.doc(rawId).get();
+      if (directSnap.exists) {
+        return doctorsCol.doc(directSnap.id);
+      }
+    }
+
+    final String rawName = widget.doctor.nama.trim();
+    if (rawName.isNotEmpty) {
+      final byNameSnap =
+      await doctorsCol.where('nama', isEqualTo: rawName).limit(1).get();
+      if (byNameSnap.docs.isNotEmpty) {
+        return doctorsCol.doc(byNameSnap.docs.first.id);
+      }
+    }
+
+    return doctorsCol.doc(rawId.isNotEmpty ? rawId : rawName);
+  }
+
   Future<void> _submitRating() async {
+    if (_isSubmitting) return;
     setState(() {
       _isSubmitting = true;
     });
 
     try {
-      final docRef = FirebaseFirestore.instance
-          .collection('doctors')
-          .doc(widget.doctor.id);
+      final docRef = await _resolveDoctorDocRef();
 
-      final String uid = widget.currentUserId.isNotEmpty
-          ? widget.currentUserId
-          : widget.namaUser;
+      final String uid = widget.currentUserId.trim().isNotEmpty
+          ? widget.currentUserId.trim()
+          : widget.namaUser.trim();
+      final String cleanUlasan = _ulasanController.text.trim();
+      final String cleanRoomId = widget.roomId.trim();
 
-      // 1. Simpan review ke sub-koleksi /reviews
       await docRef.collection('reviews').add({
+        'doctorId': docRef.id,
+        'doctorName': widget.doctor.nama.trim(),
         'userId': uid,
-        'namaUser': widget.namaUser,
+        'namaUser': widget.namaUser.trim(),
+        if (cleanRoomId.isNotEmpty) 'roomId': cleanRoomId,
         'rating': _selectedRating,
-        'ulasan': _ulasanController.text.trim(),
+        'ulasan': cleanUlasan,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // 2. Update rating rata-rata & total ulasan di dokumen dokter
       await FirebaseFirestore.instance.runTransaction((transaction) async {
         final snapshot = await transaction.get(docRef);
-        if (snapshot.exists) {
-          final data = snapshot.data()!;
-          int currentCount =
-              int.tryParse(data['ulasan']?.toString() ?? '0') ?? 0;
-          double currentRating =
-              double.tryParse(data['rating']?.toString() ?? '5.0') ?? 5.0;
+        final Map<String, dynamic> data =
+            (snapshot.data() as Map<String, dynamic>?) ?? <String, dynamic>{};
+        final int currentCount =
+            int.tryParse(data['ulasan']?.toString() ?? '0') ?? 0;
+        final double currentRating = currentCount > 0
+            ? (double.tryParse(data['rating']?.toString() ?? '0') ?? 0.0)
+            : 0.0;
 
-          int newCount = currentCount + 1;
-          double newRating =
-              ((currentRating * currentCount) + _selectedRating) / newCount;
+        final int newCount = currentCount + 1;
+        final double newRating =
+            ((currentRating * currentCount) + _selectedRating) / newCount;
 
-          transaction.update(docRef, {
+        transaction.set(
+          docRef,
+          {
             'ulasan': newCount.toString(),
             'rating': newRating.toStringAsFixed(1),
-          });
-        }
+            'lastRatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
       });
+
+      if (cleanRoomId.isNotEmpty) {
+        await FirebaseFirestore.instance
+            .collection('chats')
+            .doc(cleanRoomId)
+            .set({'isRated': true}, SetOptions(merge: true));
+      }
+
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      Navigator.pop(context, true);
     } catch (e) {
       debugPrint('Gagal kirim rating: $e');
-    } finally {
-      if (mounted) {
-        Navigator.pop(context, true); // Tutup dialog & kirim signal sukses
-      }
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengirim ulasan: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
     }
   }
 
@@ -117,7 +164,9 @@ class _RatingDialogState extends State<RatingDialog> {
                     color: Colors.amber,
                     size: 32,
                   ),
-                  onPressed: () {
+                  onPressed: _isSubmitting
+                      ? null
+                      : () {
                     setState(() {
                       _selectedRating = starValue;
                     });
@@ -129,6 +178,7 @@ class _RatingDialogState extends State<RatingDialog> {
             TextField(
               controller: _ulasanController,
               maxLines: 3,
+              enabled: !_isSubmitting,
               style: const TextStyle(fontSize: 12),
               decoration: InputDecoration(
                 hintText: 'Tuliskan ulasan Anda (opsional)...',
@@ -158,11 +208,11 @@ class _RatingDialogState extends State<RatingDialog> {
           onPressed: _isSubmitting ? null : _submitRating,
           child: _isSubmitting
               ? const SizedBox(
-                  height: 16,
-                  width: 16,
-                  child: CircularProgressIndicator(
-                      color: Colors.white, strokeWidth: 2),
-                )
+            height: 16,
+            width: 16,
+            child: CircularProgressIndicator(
+                color: Colors.white, strokeWidth: 2),
+          )
               : const Text('Kirim', style: TextStyle(color: Colors.white)),
         ),
       ],
