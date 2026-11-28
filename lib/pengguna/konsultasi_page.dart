@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'doctor_model.dart';
 import 'detail_dokter_page.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 class KonsultasiPage extends StatefulWidget {
   final String namaUser;
@@ -38,20 +39,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
     return '$namaShift ($start.00-$end.00)';
   }
 
-  String? _extractPhotoUrl(Map<String, dynamic>? rawData) {
-    if (rawData == null) return null;
-    for (final key in ['fotoUrl', 'photoUrl', 'foto_url', 'avatarUrl', 'foto']) {
-      final value = rawData[key];
-      if (value != null) {
-        final str = value.toString().trim();
-        if (str.startsWith('http://') || str.startsWith('https://')) {
-          return str;
-        }
-      }
-    }
-    return null;
-  }
-
   String _formatRating(dynamic ratingValue) {
     if (ratingValue == null) return '4.8';
     if (ratingValue is num) return ratingValue.toStringAsFixed(1);
@@ -79,54 +66,12 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
     return Icons.medical_services_rounded;
   }
 
-  Widget _buildDoctorPhoto(String? fotoUrl) {
-    final bool hasPhoto = fotoUrl != null && fotoUrl.isNotEmpty;
-
-    if (!hasPhoto) {
-      return Container(
-        color: const Color(0xFFEEF2FF),
-        child: const Center(
-          child: Icon(
-            Icons.person_rounded,
-            size: 64,
-            color: Color(0xFF4F46E5),
-          ),
-        ),
-      );
-    }
-
-    return Image.network(
-      fotoUrl,
-      fit: BoxFit.cover,
-      alignment: Alignment.topCenter,
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return Container(
-          color: const Color(0xFFEEF2FF),
-          child: const Center(
-            child: SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.2,
-                color: Color(0xFF5B4AF4),
-              ),
-            ),
-          ),
-        );
-      },
-      errorBuilder: (context, error, stackTrace) {
-        return Container(
-          color: const Color(0xFFEEF2FF),
-          child: const Center(
-            child: Icon(
-              Icons.person_rounded,
-              size: 64,
-              color: Color(0xFF4F46E5),
-            ),
-          ),
-        );
-      },
+  Widget _buildDoctorPhoto(String? rawPhoto) {
+    return buildUniversalBoxPhoto(
+      rawPhoto: rawPhoto,
+      iconSize: 64,
+      backgroundColor: const Color(0xFFEEF2FF),
+      iconColor: const Color(0xFF4F46E5),
     );
   }
 
@@ -289,7 +234,7 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                   final map = doc.data() as Map<String, dynamic>;
                   return _DoctorGridItem(
                     doctor: Doctor.fromFirestore(map, doc.id),
-                    fotoUrl: _extractPhotoUrl(map),
+                    fotoUrl: extractRawPhotoData(map),
                   );
                 }).toList();
 
@@ -320,7 +265,8 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                           Icon(
                             Icons.search_off_rounded,
                             size: 42,
-                            color: const Color(0xFF94A3B8).withValues(alpha: 0.7),
+                            color: const Color(0xFF94A3B8)
+                                .withValues(alpha: 0.7),
                           ),
                           const SizedBox(height: 8),
                           Text(
@@ -390,8 +336,8 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                               Expanded(
                                 flex: 62,
                                 child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      8, 8, 8, 0),
+                                  padding:
+                                  const EdgeInsets.fromLTRB(8, 8, 8, 0),
                                   child: Stack(
                                     children: [
                                       Positioned.fill(
@@ -542,8 +488,7 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                                   padding: const EdgeInsets.fromLTRB(
                                       10, 8, 10, 10),
                                   child: Column(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment.center,
+                                    mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
                                       Text(
                                         doctor.nama,
