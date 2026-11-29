@@ -1,6 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'doctor_model.dart';
 import 'detail_dokter_page.dart';
 import '../widgets/universal_avatar_helper.dart';
@@ -14,81 +14,42 @@ class KonsultasiPage extends StatefulWidget {
   State<KonsultasiPage> createState() => _KonsultasiPageState();
 }
 
-class _KonsultasiPageState extends State<KonsultasiPage> {
+class _KonsultasiPageState extends State<KonsultasiPage>
+    with TickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  final Set<String> _optimisticFavorites = {};
-  final Set<String> _optimisticUnfavorites = {};
+
+  late AnimationController _bgAnimController;
+  late AnimationController _waveLoopController;
+  late AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _bgAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    )..repeat(reverse: true);
+
+    _waveLoopController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 7),
+    )..repeat();
+
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _bgAnimController.dispose();
+    _waveLoopController.dispose();
+    _pulseController.dispose();
     super.dispose();
-  }
-
-  String _resolveUserDocId() {
-    final uid = FirebaseAuth.instance.currentUser?.uid.trim();
-    if (uid != null && uid.isNotEmpty) {
-      return uid;
-    }
-    final cleanName =
-    widget.namaUser.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return cleanName.isNotEmpty ? cleanName : 'pengguna_umum';
-  }
-
-  Query _favoriteQuery() {
-    return FirebaseFirestore.instance
-        .collection('favorite_doctors')
-        .where('userId', isEqualTo: _resolveUserDocId());
-  }
-
-  Future<void> _toggleFavorite(String doctorId, bool currentlyFav) async {
-    setState(() {
-      if (currentlyFav) {
-        _optimisticFavorites.remove(doctorId);
-        _optimisticUnfavorites.add(doctorId);
-      } else {
-        _optimisticUnfavorites.remove(doctorId);
-        _optimisticFavorites.add(doctorId);
-      }
-    });
-
-    final String userKey = _resolveUserDocId();
-    final docRef = FirebaseFirestore.instance
-        .collection('favorite_doctors')
-        .doc('${userKey}_$doctorId');
-
-    try {
-      if (currentlyFav) {
-        await docRef.delete();
-      } else {
-        await docRef.set({
-          'userId': userKey,
-          'doctorId': doctorId,
-          'userName': widget.namaUser,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      }
-    } catch (e) {
-      debugPrint('Gagal memperbarui favorit dokter: $e');
-      if (!mounted) return;
-      setState(() {
-        _optimisticFavorites.remove(doctorId);
-        _optimisticUnfavorites.remove(doctorId);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal menyimpan favorit: $e'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  bool _isDoctorFavorited(String doctorId, Set<String> firestoreFavorites) {
-    if (_optimisticFavorites.contains(doctorId)) return true;
-    if (_optimisticUnfavorites.contains(doctorId)) return false;
-    return firestoreFavorites.contains(doctorId);
   }
 
   int _shiftSortOrder(Doctor doctor) {
@@ -152,165 +113,573 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
   Widget _buildDoctorPhoto(String? rawPhoto) {
     return buildUniversalBoxPhoto(
       rawPhoto: rawPhoto,
-      iconSize: 64,
+      iconSize: 56,
       backgroundColor: const Color(0xFFEEF2FF),
       iconColor: const Color(0xFF4F46E5),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final double topPadding = MediaQuery.of(context).padding.top + 16;
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFF1F6FC),
-      body: Column(
+  Widget _buildSearchBar() {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(23),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1E1B4B).withValues(alpha: 0.14),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
         children: [
-          ClipPath(
-            clipper: LiquidHeaderClipper(),
-            child: Container(
-              padding: EdgeInsets.fromLTRB(16, topPadding, 16, 52),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF3B0066),
-                    Color(0xFF5B4AF4),
-                    Color(0xFF388BFF),
-                  ],
-                  stops: [0.0, 0.5, 1.0],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+          Container(
+            width: 34,
+            height: 34,
+            decoration: const BoxDecoration(
+              color: Color(0xFFEEF2FF),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.search_rounded,
+              size: 18,
+              color: Color(0xFF5B4AF4),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              onChanged: (val) {
+                setState(() {
+                  _searchQuery = val.trim().toLowerCase();
+                });
+              },
+              textAlignVertical: TextAlignVertical.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF0F172A),
+              ),
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: 'Cari nama dokter atau spesialis...',
+                hintStyle: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF94A3B8),
+                ),
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+          if (_searchQuery.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              },
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF1F5F9),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.close_rounded,
+                  size: 15,
+                  color: Color(0xFF64748B),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    height: 36,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            icon: const Icon(
-                              Icons.arrow_back_rounded,
-                              size: 24,
-                              color: Colors.white,
+            )
+          else
+            const SizedBox(width: 6),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaveHeader(double topPadding) {
+    return Stack(
+      children: [
+        ClipPath(
+          clipper: _KonsultasiBackWaveClipper(),
+          child: Container(
+            height: topPadding + 154,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFF5B4AF4).withValues(alpha: 0.28),
+                  const Color(0xFF388BFF).withValues(alpha: 0.28),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+          ),
+        ),
+        ClipPath(
+          clipper: LiquidHeaderClipper(),
+          child: Container(
+            width: double.infinity,
+            padding: EdgeInsets.fromLTRB(16, topPadding, 16, 54),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF3B0066),
+                  Color(0xFF5B4AF4),
+                  Color(0xFF388BFF),
+                ],
+                stops: [0.0, 0.5, 1.0],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _KonsultasiHeaderDecorPainter(),
+                    ),
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 46,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.16),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.26),
+                                ),
+                              ),
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                icon: const Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 20,
+                                  color: Colors.white,
+                                ),
+                                onPressed: () => Navigator.maybePop(context),
+                              ),
                             ),
-                            onPressed: () => Navigator.maybePop(context),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 46),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Konsultasi',
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                    height: 1.15,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Pilih Dokter & Jadwal Praktik',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Colors.white70,
+                                    height: 1.15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.16),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.26),
+                                ),
+                              ),
+                              child: ScaleTransition(
+                                scale: Tween<double>(begin: 0.90, end: 1.14)
+                                    .animate(_pulseController),
+                                child: const Icon(
+                                  Icons.support_agent_rounded,
+                                  size: 19,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _buildSearchBar(),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDoctorCard(_DoctorGridItem item) {
+    final doctor = item.doctor;
+    final bool isOnline = doctor.isShiftActiveToday;
+    final bool isBusy = doctor.isBusyInChat;
+    final String shiftText = _formatShiftText(doctor);
+
+    final Color statusColor = isOnline
+        ? (isBusy ? const Color(0xFFEA580C) : const Color(0xFF16A34A))
+        : const Color(0xFF64748B);
+
+    final String statusLabel =
+    isOnline ? (isBusy ? 'Sesi' : 'Online') : 'Offline';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFFE6EAF5),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1E1B4B).withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => DetailDokterPage(
+                  doctor: doctor,
+                  namaUser: widget.namaUser,
+                ),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 58,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: _buildDoctorPhoto(item.fotoUrl),
+                        ),
+                      ),
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.94),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6.5,
+                                height: 6.5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: statusColor,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                statusLabel,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: statusColor,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const Text(
-                          'Konsultasi',
+                      ),
+                      Positioned(
+                        bottom: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A).withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 12,
+                                color: Color(0xFFFBBF24),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                _formatRating(doctor.rating),
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  flex: 42,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          doctor.nama,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 20,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              _spesialisIcon(doctor.spesialis),
+                              size: 12,
+                              color: const Color(0xFF5B4AF4),
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                doctor.spesialis,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF475569),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          shiftText,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: isOnline
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFF94A3B8),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Container(
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(21),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF000000).withValues(alpha: 0.08),
-                          blurRadius: 12,
-                          offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final double topPadding = media.padding.top + 12;
+    final double screenW = media.size.width;
+    final double screenH = media.size.height;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFEEF2FF),
+      body: Stack(
+        children: [
+          AnimatedBuilder(
+            animation: Listenable.merge([_bgAnimController, _waveLoopController]),
+            builder: (context, child) {
+              final double t = _bgAnimController.value;
+              final double loop = _waveLoopController.value;
+
+              final double dy1 = math.sin(t * math.pi * 2) * 30;
+              final double dx1 = math.cos(t * math.pi) * 32;
+              final double dy2 = math.cos(t * math.pi * 2) * 28;
+              final double pulse = 0.90 + (math.sin(t * math.pi) * 0.25);
+
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            Color(0xFFF3F5FF),
+                            Color(0xFFEAF0FF),
+                            Color(0xFFF5F3FF),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
-                        BoxShadow(
-                          color: const Color(0xFF5B4AF4).withValues(alpha: 0.08),
-                          blurRadius: 18,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (val) {
-                        setState(() {
-                          _searchQuery = val.trim().toLowerCase();
-                        });
-                      },
-                      textAlignVertical: TextAlignVertical.center,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: Color(0xFF0F172A),
                       ),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: 'Cari Dokter atau Spesialis ...',
-                        hintStyle: const TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF94A3B8),
-                        ),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          size: 19,
-                          color: Color(0xFF5B4AF4),
-                        ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 38,
-                          minHeight: 42,
-                        ),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: Color(0xFF94A3B8),
+                    ),
+                  ),
+                  Positioned(
+                    top: screenH * 0.22 + dy1,
+                    left: -screenW * 0.20 + dx1,
+                    child: Transform.scale(
+                      scale: pulse,
+                      child: Container(
+                        width: screenW * 0.86,
+                        height: screenW * 0.86,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFF5B4AF4).withValues(alpha: 0.34),
+                              const Color(0xFF5B4AF4).withValues(alpha: 0.0),
+                            ],
                           ),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        )
-                            : null,
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 11,
-                          horizontal: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: screenH * 0.48 + dy2,
+                    right: -screenW * 0.24 - dx1 * 0.95,
+                    child: Transform.scale(
+                      scale: 2.0 - pulse,
+                      child: Container(
+                        width: screenW * 0.90,
+                        height: screenW * 0.90,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFF388BFF).withValues(alpha: 0.34),
+                              const Color(0xFF388BFF).withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: screenH * 0.03 - dy1 * 0.8,
+                    left: screenW * 0.08 - dx1 * 0.6,
+                    child: Transform.scale(
+                      scale: 0.94 + (t * 0.20),
+                      child: Container(
+                        width: screenW * 0.76,
+                        height: screenW * 0.76,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFF8B5CF6).withValues(alpha: 0.26),
+                              const Color(0xFF8B5CF6).withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _KonsultasiBackgroundPainter(
+                          pulseProgress: t,
+                          flowProgress: loop,
                         ),
                       ),
                     ),
                   ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
-          Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: _favoriteQuery().snapshots(),
-              builder: (context, favSnapshot) {
-                final Set<String> firestoreFavorites = <String>{};
-                if (favSnapshot.hasData) {
-                  for (final doc in favSnapshot.data!.docs) {
-                    final data = doc.data() as Map<String, dynamic>? ?? {};
-                    final dId = (data['doctorId'] ?? '').toString().trim();
-                    if (dId.isNotEmpty) {
-                      firestoreFavorites.add(dId);
-                    }
-                  }
-                }
-
-                return StreamBuilder<QuerySnapshot>(
+          Column(
+            children: [
+              _buildWaveHeader(topPadding),
+              Expanded(
+                child: StreamBuilder<QuerySnapshot>(
                   stream: FirebaseFirestore.instance
                       .collection('doctors')
                       .snapshots(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(
-                        child:
-                        CircularProgressIndicator(color: Color(0xFF5B4AF4)),
+                        child: CircularProgressIndicator(
+                            color: Color(0xFF5B4AF4)),
                       );
                     }
 
@@ -318,8 +687,8 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                       return const Center(
                         child: Text(
                           'Belum ada data dokter di Firestore.',
-                          style:
-                          TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                          style: TextStyle(
+                              fontSize: 13, color: Color(0xFF64748B)),
                         ),
                       );
                     }
@@ -394,263 +763,13 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                         mainAxisSpacing: 14,
                       ),
                       itemCount: filteredItems.length,
-                      itemBuilder: (context, index) {
-                        final item = filteredItems[index];
-                        final doctor = item.doctor;
-                        final bool isOnline = doctor.isShiftActiveToday;
-                        final bool isBusy = doctor.isBusyInChat;
-                        final bool isFav =
-                        _isDoctorFavorited(doctor.id, firestoreFavorites);
-                        final String shiftText = _formatShiftText(doctor);
-
-                        return Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF0F172A)
-                                    .withValues(alpha: 0.06),
-                                blurRadius: 14,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            borderRadius: BorderRadius.circular(20),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(20),
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => DetailDokterPage(
-                                      doctor: doctor,
-                                      namaUser: widget.namaUser,
-                                    ),
-                                  ),
-                                );
-                              },
-                              child: Column(
-                                children: [
-                                  Expanded(
-                                    flex: 62,
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          8, 8, 8, 0),
-                                      child: Stack(
-                                        children: [
-                                          Positioned.fill(
-                                            child: ClipRRect(
-                                              borderRadius:
-                                              BorderRadius.circular(16),
-                                              child: _buildDoctorPhoto(
-                                                  item.fotoUrl),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            top: 8,
-                                            left: 8,
-                                            child: Container(
-                                              padding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 3,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.92),
-                                                borderRadius:
-                                                BorderRadius.circular(10),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Container(
-                                                    width: 6,
-                                                    height: 6,
-                                                    decoration: BoxDecoration(
-                                                      shape: BoxShape.circle,
-                                                      color: isOnline
-                                                          ? (isBusy
-                                                          ? const Color(
-                                                          0xFFEA580C)
-                                                          : const Color(
-                                                          0xFF16A34A))
-                                                          : const Color(
-                                                          0xFF94A3B8),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Text(
-                                                    isOnline
-                                                        ? (isBusy
-                                                        ? 'Sesi'
-                                                        : 'Online')
-                                                        : 'Offline',
-                                                    style: TextStyle(
-                                                      fontSize: 9.5,
-                                                      fontWeight:
-                                                      FontWeight.w700,
-                                                      color: isOnline
-                                                          ? (isBusy
-                                                          ? const Color(
-                                                          0xFFC2410C)
-                                                          : const Color(
-                                                          0xFF15803D))
-                                                          : const Color(
-                                                          0xFF64748B),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            top: 8,
-                                            right: 8,
-                                            child: GestureDetector(
-                                              onTap: () => _toggleFavorite(
-                                                  doctor.id, isFav),
-                                              child: Container(
-                                                width: 28,
-                                                height: 28,
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white
-                                                      .withValues(alpha: 0.92),
-                                                  shape: BoxShape.circle,
-                                                ),
-                                                child: Icon(
-                                                  isFav
-                                                      ? Icons.favorite_rounded
-                                                      : Icons
-                                                      .favorite_border_rounded,
-                                                  size: 16,
-                                                  color: isFav
-                                                      ? const Color(0xFFEF4444)
-                                                      : const Color(0xFF2563EB),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            bottom: 8,
-                                            left: 8,
-                                            child: Container(
-                                              padding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 6,
-                                                vertical: 2.5,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF2563EB),
-                                                borderRadius:
-                                                BorderRadius.circular(8),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  const Icon(
-                                                    Icons.star_rounded,
-                                                    size: 11,
-                                                    color: Colors.white,
-                                                  ),
-                                                  const SizedBox(width: 2),
-                                                  Text(
-                                                    _formatRating(doctor.rating),
-                                                    style: const TextStyle(
-                                                      fontSize: 9.5,
-                                                      fontWeight:
-                                                      FontWeight.bold,
-                                                      color: Colors.white,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 38,
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          10, 8, 10, 10),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                        MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            doctor.nama,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.bold,
-                                              color: Color(0xFF0F172A),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  doctor.spesialis,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                  TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w500,
-                                                    color: Color(0xFF475569),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Icon(
-                                                _spesialisIcon(
-                                                    doctor.spesialis),
-                                                size: 13,
-                                                color: const Color(0xFF2563EB),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            shiftText,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: isOnline
-                                                  ? const Color(0xFF16A34A)
-                                                  : const Color(0xFF94A3B8),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+                      itemBuilder: (context, index) =>
+                          _buildDoctorCard(filteredItems[index]),
                     );
                   },
-                );
-              },
-            ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -699,4 +818,180 @@ class LiquidHeaderClipper extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(CustomClipper<Path> oldClipper) => false;
+}
+
+class _KonsultasiBackWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 18);
+
+    path.quadraticBezierTo(
+      size.width * 0.34,
+      size.height - 42,
+      size.width * 0.65,
+      size.height - 14,
+    );
+
+    path.quadraticBezierTo(
+      size.width * 0.86,
+      size.height,
+      size.width,
+      size.height - 22,
+    );
+
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
+}
+
+class _KonsultasiHeaderDecorPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokePaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+
+    final ecgPath = Path()
+      ..moveTo(size.width * 0.48, size.height * 0.32)
+      ..lineTo(size.width * 0.60, size.height * 0.32)
+      ..lineTo(size.width * 0.64, size.height * 0.16)
+      ..lineTo(size.width * 0.69, size.height * 0.46)
+      ..lineTo(size.width * 0.74, size.height * 0.24)
+      ..lineTo(size.width * 0.78, size.height * 0.32)
+      ..lineTo(size.width * 0.94, size.height * 0.32);
+    canvas.drawPath(ecgPath, strokePaint);
+
+    void drawPlus(Offset center, double arm) {
+      canvas.drawLine(
+        Offset(center.dx - arm, center.dy),
+        Offset(center.dx + arm, center.dy),
+        strokePaint,
+      );
+      canvas.drawLine(
+        Offset(center.dx, center.dy - arm),
+        Offset(center.dx, center.dy + arm),
+        strokePaint,
+      );
+    }
+
+    drawPlus(Offset(size.width * 0.16, size.height * 0.28), 6);
+    drawPlus(Offset(size.width * 0.88, size.height * 0.54), 5);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _KonsultasiBackgroundPainter extends CustomPainter {
+  final double pulseProgress;
+  final double flowProgress;
+
+  _KonsultasiBackgroundPainter({
+    required this.pulseProgress,
+    required this.flowProgress,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final wavePaint1 = Paint()
+      ..color = const Color(0xFF5B4AF4).withValues(alpha: 0.15)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2;
+
+    final wavePaint2 = Paint()
+      ..color = const Color(0xFF388BFF).withValues(alpha: 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+
+    final path1 = Path();
+    final path2 = Path();
+    final double shift1 = flowProgress * math.pi * 2;
+    final double shift2 = -flowProgress * math.pi * 2;
+
+    for (double x = 0; x <= size.width; x += 6) {
+      final y1 = size.height * 0.34 +
+          math.sin((x / size.width) * math.pi * 2 + shift1) * 20;
+      final y2 = size.height * 0.78 +
+          math.cos((x / size.width) * math.pi * 2.2 + shift2) * 22;
+
+      if (x == 0) {
+        path1.moveTo(x, y1);
+        path2.moveTo(x, y2);
+      } else {
+        path1.lineTo(x, y1);
+        path2.lineTo(x, y2);
+      }
+    }
+    canvas.drawPath(path1, wavePaint1);
+    canvas.drawPath(path2, wavePaint2);
+
+    final items = [
+      (0.06, 0.30, 12.0, const Color(0xFF5B4AF4), 'ring'),
+      (0.94, 0.28, 10.0, const Color(0xFF388BFF), 'plus'),
+      (0.05, 0.54, 8.5, const Color(0xFF818CF8), 'dot'),
+      (0.95, 0.58, 13.0, const Color(0xFF5B4AF4), 'ring'),
+      (0.07, 0.80, 10.0, const Color(0xFF388BFF), 'plus'),
+      (0.93, 0.83, 9.0, const Color(0xFF818CF8), 'dot'),
+      (0.26, 0.94, 8.0, const Color(0xFF5B4AF4), 'dot'),
+      (0.74, 0.93, 11.0, const Color(0xFF388BFF), 'ring'),
+    ];
+
+    for (var i = 0; i < items.length; i++) {
+      final (dxFactor, dyFactor, radius, color, type) = items[i];
+      final phase = (flowProgress + i * 0.13) % 1.0;
+      final floatY = math.sin(phase * math.pi * 2) * 16;
+      final floatX = math.cos(phase * math.pi * 2) * 8;
+      final alpha = 0.25 + (math.sin(pulseProgress * math.pi + i) * 0.20);
+
+      final center = Offset(
+        size.width * dxFactor + floatX,
+        size.height * dyFactor + floatY,
+      );
+
+      if (type == 'ring') {
+        final ringPaint = Paint()
+          ..color = color.withValues(alpha: alpha.clamp(0.20, 0.50))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0;
+        canvas.drawCircle(center, radius, ringPaint);
+      } else if (type == 'plus') {
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.rotate(phase * math.pi);
+        final plusPaint = Paint()
+          ..color = color.withValues(alpha: alpha.clamp(0.22, 0.55))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(
+          Offset(-radius * 0.8, 0),
+          Offset(radius * 0.8, 0),
+          plusPaint,
+        );
+        canvas.drawLine(
+          Offset(0, -radius * 0.8),
+          Offset(0, radius * 0.8),
+          plusPaint,
+        );
+        canvas.restore();
+      } else {
+        final dotPaint = Paint()
+          ..color = color.withValues(alpha: alpha.clamp(0.22, 0.50))
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(center, radius * 0.60, dotPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _KonsultasiBackgroundPainter oldDelegate) {
+    return oldDelegate.pulseProgress != pulseProgress ||
+        oldDelegate.flowProgress != flowProgress;
+  }
 }
