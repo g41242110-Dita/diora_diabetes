@@ -99,6 +99,7 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
     required String labelTanggal,
     required bool newValue,
     required ShiftMap shiftData,
+    required String namaSaya,
   }) async {
     final bool isPengganti = shiftData['isPengganti'] == true;
     final String dokterAsalId =
@@ -173,8 +174,29 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
       if (dokterAsalId.isNotEmpty) {
         batch.update(doctorsRef.doc(dokterAsalId), {
           'jadwal_shift.$hari.butuhPengganti': true,
+          'jadwal_shift.$hari.isReplaced': false,
+          'jadwal_shift.$hari.replacedAt': FieldValue.delete(),
           'jadwal_shift.$hari.digantikanOleh': FieldValue.delete(),
           'jadwal_shift.$hari.digantikanOlehId': FieldValue.delete(),
+          'jadwal_shift.$hari.replacedByDoctorId': FieldValue.delete(),
+          'jadwal_shift.$hari.replacedByDoctorName': FieldValue.delete(),
+        });
+
+        final notifRef =
+        FirebaseFirestore.instance.collection('notifications').doc();
+        batch.set(notifRef, {
+          'recipient_id': dokterAsalId,
+          'doctor_id': dokterAsalId,
+          'sender_id': widget.doctorId,
+          'sender_name': namaSaya,
+          'type': 'shift_released',
+          'title': 'Shift Pengganti Dilepas',
+          'message':
+          '$namaSaya membatalkan penggantian jadwal $hari ($labelTanggal). Jadwal Anda kembali terbuka untuk dokter lain.',
+          'hari': hari,
+          'label_tanggal': labelTanggal,
+          'is_read': false,
+          'created_at': FieldValue.serverTimestamp(),
         });
       }
 
@@ -195,13 +217,16 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
 
     // Cegah mengaktifkan ulang jika shift sudah diambil dokter pengganti
     final String digantikanOleh =
-    (shiftData['digantikanOleh'] ?? '').toString().trim();
-    if (newValue && digantikanOleh.isNotEmpty) {
+    (shiftData['digantikanOleh'] ?? shiftData['replacedByDoctorName'] ?? '')
+        .toString()
+        .trim();
+    if (newValue &&
+        (digantikanOleh.isNotEmpty || shiftData['isReplaced'] == true)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-                'Jadwal tidak dapat diaktifkan karena sudah digantikan oleh $digantikanOleh.'),
+                'Jadwal tidak dapat diaktifkan karena sudah digantikan oleh ${digantikanOleh.isNotEmpty ? digantikanOleh : 'dokter lain'}.'),
             backgroundColor: Colors.orange.shade700,
             behavior: SnackBarBehavior.floating,
           ),
@@ -287,7 +312,14 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
         .update({
       'jadwal_shift.$hari.isActive': newValue,
       'jadwal_shift.$hari.butuhPengganti': !newValue,
-      if (newValue) 'jadwal_shift.$hari.digantikanOleh': FieldValue.delete(),
+      if (newValue) ...{
+        'jadwal_shift.$hari.isReplaced': false,
+        'jadwal_shift.$hari.replacedAt': FieldValue.delete(),
+        'jadwal_shift.$hari.digantikanOleh': FieldValue.delete(),
+        'jadwal_shift.$hari.digantikanOlehId': FieldValue.delete(),
+        'jadwal_shift.$hari.replacedByDoctorId': FieldValue.delete(),
+        'jadwal_shift.$hari.replacedByDoctorName': FieldValue.delete(),
+      },
     });
 
     if (mounted) {
@@ -369,7 +401,6 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
 
     if (konfirmasi != true) return;
 
-    final batch = FirebaseFirestore.instance.batch();
     final doctorsRef = FirebaseFirestore.instance.collection('doctors');
     final notifRef =
     FirebaseFirestore.instance.collection('notifications').doc();
@@ -379,50 +410,93 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
     final String namaShift =
     (shiftData['namaShift'] ?? 'Shift Praktik').toString();
 
-    batch.update(doctorsRef.doc(widget.doctorId), {
-      'jadwal_shift.$hari': {
-        'namaShift': namaShift,
-        'jamMulai': shiftData['jamMulai'],
-        'jamSelesai': shiftData['jamSelesai'],
-        'isActive': true,
-        'isPengganti': true,
-        'menggantikanDokter': namaDokterAsal,
-        'dokterAsalId': dokterAsalId,
-      },
-    });
+    try {
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final asalSnap = await transaction.get(doctorsRef.doc(dokterAsalId));
+        if (!asalSnap.exists) {
+          throw Exception('Data dokter asal tidak ditemukan.');
+        }
 
-    batch.update(doctorsRef.doc(dokterAsalId), {
-      'jadwal_shift.$hari.butuhPengganti': false,
-      'jadwal_shift.$hari.digantikanOleh': namaDokterPengganti,
-      'jadwal_shift.$hari.digantikanOlehId': widget.doctorId,
-    });
+        final asalData = asalSnap.data() as ShiftMap? ?? {};
+        final asalSchedule = (asalData['jadwal_shift'] as ShiftMap?) ?? {};
+        final currentDayShift = (asalSchedule[hari] as ShiftMap?) ?? {};
 
-    batch.set(notifRef, {
-      'recipient_id': dokterAsalId,
-      'doctor_id': dokterAsalId,
-      'sender_id': widget.doctorId,
-      'sender_name': namaDokterPengganti,
-      'type': 'shift_replacement',
-      'title': 'Shift Digantikan Dokter Lain',
-      'message':
-      '$namaDokterPengganti telah mengambil alih jadwal $hari ($labelTanggal) • $namaShift ($jamStr).',
-      'hari': hari,
-      'label_tanggal': labelTanggal,
-      'is_read': false,
-      'created_at': FieldValue.serverTimestamp(),
-    });
+        final bool sudahDiambil = currentDayShift['isReplaced'] == true ||
+            (currentDayShift['digantikanOleh'] ?? '')
+                .toString()
+                .trim()
+                .isNotEmpty ||
+            currentDayShift['isActive'] == true ||
+            currentDayShift['butuhPengganti'] == false;
 
-    await batch.commit();
+        if (sudahDiambil) {
+          final String pengambil = (currentDayShift['digantikanOleh'] ??
+              currentDayShift['replacedByDoctorName'] ??
+              'dokter lain')
+              .toString();
+          throw Exception(
+              'Maaf, jadwal hari $hari baru saja diambil oleh $pengambil.');
+        }
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'Berhasil menggantikan shift $namaDokterAsal pada hari $hari ($labelTanggal).'),
-          backgroundColor: const Color(0xFF059669),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+        transaction.update(doctorsRef.doc(widget.doctorId), {
+          'jadwal_shift.$hari': {
+            'namaShift': namaShift,
+            'jamMulai': shiftData['jamMulai'],
+            'jamSelesai': shiftData['jamSelesai'],
+            'isActive': true,
+            'isPengganti': true,
+            'menggantikanDokter': namaDokterAsal,
+            'dokterAsalId': dokterAsalId,
+          },
+        });
+
+        transaction.update(doctorsRef.doc(dokterAsalId), {
+          'jadwal_shift.$hari.isActive': false,
+          'jadwal_shift.$hari.butuhPengganti': false,
+          'jadwal_shift.$hari.isReplaced': true,
+          'jadwal_shift.$hari.replacedAt': FieldValue.serverTimestamp(),
+          'jadwal_shift.$hari.digantikanOleh': namaDokterPengganti,
+          'jadwal_shift.$hari.digantikanOlehId': widget.doctorId,
+          'jadwal_shift.$hari.replacedByDoctorId': widget.doctorId,
+          'jadwal_shift.$hari.replacedByDoctorName': namaDokterPengganti,
+        });
+
+        transaction.set(notifRef, {
+          'recipient_id': dokterAsalId,
+          'doctor_id': dokterAsalId,
+          'sender_id': widget.doctorId,
+          'sender_name': namaDokterPengganti,
+          'type': 'shift_replacement',
+          'title': 'Shift Sudah Digantikan',
+          'message':
+          '$namaDokterPengganti telah mengambil alih jadwal $hari ($labelTanggal) • $namaShift ($jamStr).',
+          'hari': hari,
+          'label_tanggal': labelTanggal,
+          'is_read': false,
+          'created_at': FieldValue.serverTimestamp(),
+        });
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Berhasil menggantikan shift $namaDokterAsal pada hari $hari ($labelTanggal).'),
+            backgroundColor: const Color(0xFF059669),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
@@ -490,8 +564,15 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
                 final bool isActive = value['isActive'] ?? true;
                 final bool butuhPengganti =
                     value['butuhPengganti'] ?? (!isActive);
+                final bool sudahDigantikan = value['isReplaced'] == true ||
+                    (value['digantikanOleh'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty;
+
                 if (!isActive &&
                     butuhPengganti &&
+                    !sudahDigantikan &&
                     !myJadwalShift.containsKey(hari)) {
                   shiftButuhPengganti.add({
                     'dokterAsalId': doc.id,
@@ -575,12 +656,16 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
                   final bool isPengganti = shiftData['isPengganti'] == true;
                   final String menggantikan =
                   (shiftData['menggantikanDokter'] ?? '').toString().trim();
-                  final String digantikanOleh =
-                  (shiftData['digantikanOleh'] ?? '').toString().trim();
+                  final String digantikanOleh = (shiftData['digantikanOleh'] ??
+                      shiftData['replacedByDoctorName'] ??
+                      '')
+                      .toString()
+                      .trim();
 
                   // Kunci tombol switch jika jadwal sudah diambil dokter pengganti
-                  final bool terkunciDigantikan =
-                      !isActive && digantikanOleh.isNotEmpty;
+                  final bool terkunciDigantikan = !isActive &&
+                      (digantikanOleh.isNotEmpty ||
+                          shiftData['isReplaced'] == true);
 
                   final DateTime targetDate = _getTanggalTerdekat(hari);
                   final String tanggalIso = _formatDateIso(targetDate);
@@ -594,8 +679,9 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
                   } else if (isActive) {
                     statusText = 'Slot terbuka untuk booking pasien';
                     statusColor = const Color(0xFF059669);
-                  } else if (digantikanOleh.isNotEmpty) {
-                    statusText = 'Digantikan oleh $digantikanOleh (Terkunci)';
+                  } else if (terkunciDigantikan) {
+                    statusText =
+                    'Digantikan oleh ${digantikanOleh.isNotEmpty ? digantikanOleh : 'dokter lain'} (Terkunci)';
                     statusColor = const Color(0xFF4338CA);
                   } else {
                     statusText = 'Jadwal ditutup (Menunggu pengganti / izin)';
@@ -750,6 +836,7 @@ class _DokterJadwalPraktikPageState extends State<DokterJadwalPraktikPage> {
                             labelTanggal: labelTanggal,
                             newValue: val,
                             shiftData: shiftData,
+                            namaSaya: namaSaya,
                           ),
                         ),
                       ],
