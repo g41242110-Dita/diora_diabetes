@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'notification_service.dart';
 
 // ==========================================
 // 1. HALAMAN NOTIFIKASI APLIKASI
@@ -24,6 +25,9 @@ class _NotifikasiAplikasiPageState extends State<NotifikasiAplikasiPage> {
   }
 
   Future<void> _loadSettings() async {
+    bool notifVal = await NotificationService().isNotifAplikasiEnabled();
+    bool tipsVal = await NotificationService().isTipsArtikelEnabled();
+
     final user = FirebaseAuth.instance.currentUser;
     if (user != null) {
       try {
@@ -33,21 +37,37 @@ class _NotifikasiAplikasiPageState extends State<NotifikasiAplikasiPage> {
             .get();
         if (doc.exists && doc.data() != null) {
           final data = doc.data()!;
-          setState(() {
-            _aktifkanNotifikasi = data['aktifkan_notifikasi'] ?? true;
-            _tipsDanArtikel = data['tips_dan_artikel'] ?? false;
-          });
+          if (data.containsKey('aktifkan_notifikasi')) {
+            notifVal = data['aktifkan_notifikasi'] == true;
+          }
+          if (data.containsKey('tips_dan_artikel')) {
+            tipsVal = data['tips_dan_artikel'] == true;
+          }
         }
       } catch (e) {
         debugPrint('Error loading settings: $e');
       }
     }
+
+    await NotificationService().saveNotifPreferences(
+      notifEnabled: notifVal,
+      tipsArtikelEnabled: tipsVal,
+    );
+
+    if (!mounted) return;
     setState(() {
+      _aktifkanNotifikasi = notifVal;
+      _tipsDanArtikel = tipsVal;
       _isLoading = false;
     });
   }
 
   Future<void> _updateNotificationSetting(String field, bool value) async {
+    await NotificationService().saveNotifPreferences(
+      notifEnabled: _aktifkanNotifikasi,
+      tipsArtikelEnabled: _tipsDanArtikel,
+    );
+
     final user = FirebaseAuth.instance.currentUser;
     if (user != null) {
       try {
@@ -141,7 +161,8 @@ class _NotifikasiAplikasiPageState extends State<NotifikasiAplikasiPage> {
                   border: Border.all(color: const Color(0xFFF1F5F9)),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                      color:
+                      const Color(0xFF0F172A).withValues(alpha: 0.03),
                       blurRadius: 10,
                       offset: const Offset(0, 4),
                     ),
@@ -393,7 +414,8 @@ class _NotifikasiEmailPageState extends State<NotifikasiEmailPage> {
                   border: Border.all(color: const Color(0xFFF1F5F9)),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                      color:
+                      const Color(0xFF0F172A).withValues(alpha: 0.03),
                       blurRadius: 10,
                       offset: const Offset(0, 4),
                     ),

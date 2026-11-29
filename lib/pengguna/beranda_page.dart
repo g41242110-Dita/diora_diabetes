@@ -58,6 +58,23 @@ class _BerandaPageState extends State<BerandaPage>
     )..repeat(reverse: true);
   }
 
+  int _countUnreadNotifications(List<QueryDocumentSnapshot> docs) {
+    int count = 0;
+    for (final doc in docs) {
+      final data = doc.data() as Map<String, dynamic>?;
+      if (data == null) continue;
+
+      final bool isRead = (data['is_read'] == true) ||
+          (data['isRead'] == true) ||
+          (data['read'] == true);
+
+      if (!isRead) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   Future<void> _fetchUserBerandaData() async {
     final User? user = FirebaseAuth.instance.currentUser;
     if (user != null) {
@@ -341,9 +358,10 @@ class _BerandaPageState extends State<BerandaPage>
     final double afterWaveGap = (screenH * 0.015).clamp(10.0, 16.0);
     final double sectionGap = (screenH * 0.012).clamp(8.0, 12.0);
 
+    final String? currentUid = FirebaseAuth.instance.currentUser?.uid;
+
     return Stack(
       children: [
-        // 1. ANIMASI LATAR BELAKANG (FLOATING GLOW ORBS + PARTIKEL SPARKLE)
         AnimatedBuilder(
           animation: _bgAnimController,
           builder: (context, child) {
@@ -406,12 +424,9 @@ class _BerandaPageState extends State<BerandaPage>
             );
           },
         ),
-
-        // 2. LAYOUT STAY (TANPA SCROLL)
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // HEADER GELOMBANG DENGAN ILUSTRASI SAMAR + KARTU UTAMA LIQUID HALUS
             Stack(
               clipBehavior: Clip.none,
               children: [
@@ -542,30 +557,100 @@ class _BerandaPageState extends State<BerandaPage>
                                   ),
                                 ),
                               ),
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.16),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.25),
-                                  ),
-                                ),
-                                child: IconButton(
-                                  icon: const Icon(
-                                    Icons.notifications_none_rounded,
-                                    color: Colors.white,
-                                    size: 22,
-                                  ),
-                                  onPressed: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                        const NotifikasiPage(),
+                              StreamBuilder<QuerySnapshot>(
+                                stream: currentUid == null
+                                    ? const Stream.empty()
+                                    : FirebaseFirestore.instance
+                                    .collection('notifications')
+                                    .where('user_id', isEqualTo: currentUid)
+                                    .snapshots(),
+                                builder: (context, snapshot) {
+                                  final int unreadCount = snapshot.hasData
+                                      ? _countUnreadNotifications(
+                                      snapshot.data!.docs)
+                                      : 0;
+                                  final String badgeText =
+                                  unreadCount > 99 ? '99+' : '$unreadCount';
+
+                                  return Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.16),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.25),
+                                          ),
+                                        ),
+                                        child: IconButton(
+                                          icon: const Icon(
+                                            Icons.notifications_none_rounded,
+                                            color: Colors.white,
+                                            size: 22,
+                                          ),
+                                          onPressed: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) =>
+                                                const NotifikasiPage(),
+                                              ),
+                                            );
+                                          },
+                                        ),
                                       ),
-                                    );
-                                  },
-                                ),
+                                      if (unreadCount > 0)
+                                        Positioned(
+                                          top: -3,
+                                          right: -3,
+                                          child: IgnorePointer(
+                                            child: Container(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal:
+                                                unreadCount > 9 ? 5 : 4,
+                                                vertical: 2,
+                                              ),
+                                              constraints: const BoxConstraints(
+                                                minWidth: 18,
+                                                minHeight: 18,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEF4444),
+                                                borderRadius:
+                                                BorderRadius.circular(99),
+                                                border: Border.all(
+                                                  color: Colors.white,
+                                                  width: 1.5,
+                                                ),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black
+                                                        .withValues(alpha: 0.20),
+                                                    blurRadius: 6,
+                                                    offset: const Offset(0, 2),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: Center(
+                                                child: Text(
+                                                  badgeText,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                    height: 1.0,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -574,8 +659,6 @@ class _BerandaPageState extends State<BerandaPage>
                     ),
                   ),
                 ),
-
-                // KARTU FITUR UTAMA LIQUID HALUS
                 Positioned(
                   top: heroTop,
                   left: hPad,
@@ -700,10 +783,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ),
               ],
             ),
-
             SizedBox(height: afterWaveGap),
-
-            // LAYANAN & MENU
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Column(
@@ -789,10 +869,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ],
               ),
             ),
-
             SizedBox(height: sectionGap),
-
-            // PROGRES KESEHATAN
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Material(
@@ -887,10 +964,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ),
               ),
             ),
-
             SizedBox(height: sectionGap),
-
-            // HEADER ARTIKEL TERBARU
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Row(
@@ -922,10 +996,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ],
               ),
             ),
-
             const SizedBox(height: 7),
-
-            // ARTIKEL TERBARU
             Expanded(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(hPad - 8, 0, hPad - 8, 12),
