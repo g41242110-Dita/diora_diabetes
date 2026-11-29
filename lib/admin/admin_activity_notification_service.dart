@@ -152,10 +152,12 @@ class AdminActivityNotificationService {
   }) async {
     try {
       final docId = '${type}_$sourceDocId';
-      await FirebaseFirestore.instance
-          .collection('notifications')
-          .doc(docId)
-          .set({
+      final docRef =
+      FirebaseFirestore.instance.collection('notifications').doc(docId);
+      final existing = await docRef.get();
+      if (existing.exists) return;
+
+      await docRef.set({
         'targetRole': 'admin',
         'type': type,
         'sourceDocId': sourceDocId,
@@ -164,8 +166,10 @@ class AdminActivityNotificationService {
         'initialTabIndex': initialTabIndex,
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (_) {}
+      });
+    } catch (e) {
+      debugPrint('Gagal menyimpan notifikasi ke Firestore: $e');
+    }
   }
 
   Future<void> _notifyBoth({
@@ -174,14 +178,17 @@ class AdminActivityNotificationService {
     required String title,
     required String body,
     required int initialTabIndex,
+    bool saveToFirestore = true,
   }) async {
-    await _saveNotificationToFirestore(
-      type: type,
-      sourceDocId: sourceDocId,
-      title: title,
-      body: body,
-      initialTabIndex: initialTabIndex,
-    );
+    if (saveToFirestore) {
+      await _saveNotificationToFirestore(
+        type: type,
+        sourceDocId: sourceDocId,
+        title: title,
+        body: body,
+        initialTabIndex: initialTabIndex,
+      );
+    }
 
     await _showSystemNotification(title: title, body: body);
 
@@ -237,6 +244,7 @@ class AdminActivityNotificationService {
           title: 'Pendaftaran Baru',
           body: '$displayUser baru saja mendaftar di aplikasi Diora.',
           initialTabIndex: 0,
+          saveToFirestore: true,
         );
       }
 
@@ -292,6 +300,7 @@ class AdminActivityNotificationService {
           title: 'Skrining Diabetes Baru',
           body: '$displayUser telah menyelesaikan skrining$statusText.',
           initialTabIndex: 0,
+          saveToFirestore: true,
         );
       }
 
@@ -300,6 +309,8 @@ class AdminActivityNotificationService {
       }
     });
 
+    // Untuk feedback: Firestore `notifications` sudah ditulis langsung oleh KritikDanSaranPage,
+    // sehingga di sini cukup memicu pop-up sistem agar tidak terjadi penulisan ganda.
     _feedbackSub ??= FirebaseFirestore.instance
         .collection('feedback')
         .snapshots()
@@ -343,6 +354,7 @@ class AdminActivityNotificationService {
               ? '$displayUser$kategoriText: "$shortPesan"'
               : '$displayUser mengirimkan kritik dan saran baru.',
           initialTabIndex: 1,
+          saveToFirestore: false,
         );
       }
 
