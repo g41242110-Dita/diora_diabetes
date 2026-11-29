@@ -34,7 +34,6 @@ class NotifikasiPage extends StatelessWidget {
         stream: FirebaseFirestore.instance
             .collection('notifications')
             .where('user_id', isEqualTo: user.uid)
-            .orderBy('created_at', descending: true)
             .snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -48,7 +47,11 @@ class NotifikasiPage extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: const [
-                  Icon(Icons.notifications_off_outlined, size: 64, color: Color(0xFF94A3B8)),
+                  Icon(
+                    Icons.notifications_off_outlined,
+                    size: 64,
+                    color: Color(0xFF94A3B8),
+                  ),
                   SizedBox(height: 16),
                   Text(
                     'Belum ada notifikasi',
@@ -63,7 +66,18 @@ class NotifikasiPage extends StatelessWidget {
             );
           }
 
-          final docs = snapshot.data!.docs;
+          final docs = List<QueryDocumentSnapshot>.from(
+            snapshot.data!.docs,
+          )..sort((a, b) {
+            final aData = a.data() as Map<String, dynamic>;
+            final bData = b.data() as Map<String, dynamic>;
+            final aTs = aData['created_at'] as Timestamp?;
+            final bTs = bData['created_at'] as Timestamp?;
+            if (aTs == null && bTs == null) return 0;
+            if (aTs == null) return -1;
+            if (bTs == null) return 1;
+            return bTs.compareTo(aTs);
+          });
 
           return ListView.builder(
             padding: const EdgeInsets.all(16),
@@ -75,11 +89,11 @@ class NotifikasiPage extends StatelessWidget {
               final isRead = data['is_read'] ?? false;
               final timestamp = data['created_at'] as Timestamp?;
 
-              // Format tanggal manual tanpa intl (Aman dari error)
               String timeString = '';
               if (timestamp != null) {
                 final dateTime = timestamp.toDate();
-                timeString = '${dateTime.day.toString().padLeft(2, '0')}/'
+                timeString =
+                '${dateTime.day.toString().padLeft(2, '0')}/'
                     '${dateTime.month.toString().padLeft(2, '0')}/'
                     '${dateTime.year} '
                     '${dateTime.hour.toString().padLeft(2, '0')}:'
@@ -92,23 +106,33 @@ class NotifikasiPage extends StatelessWidget {
                   color: isRead ? Colors.white : const Color(0xFFEEF2FF),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: isRead ? const Color(0xFFE2E8F0) : const Color(0xFFC7D2FE),
+                    color: isRead
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFFC7D2FE),
                   ),
                 ),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   leading: Container(
                     padding: const EdgeInsets.all(10),
                     decoration: const BoxDecoration(
                       color: Color(0xFFEEF2FF),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.notifications, color: Color(0xFF6679F4), size: 20),
+                    child: const Icon(
+                      Icons.notifications,
+                      color: Color(0xFF6679F4),
+                      size: 20,
+                    ),
                   ),
                   title: Text(
                     title,
                     style: TextStyle(
-                      fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
+                      fontWeight:
+                      isRead ? FontWeight.normal : FontWeight.bold,
                       fontSize: 14,
                       color: Colors.black87,
                     ),
@@ -119,12 +143,18 @@ class NotifikasiPage extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         body,
-                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Text(
                         timeString,
-                        style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF94A3B8),
+                        ),
                       ),
                     ],
                   ),
