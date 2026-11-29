@@ -1,0 +1,130 @@
+{
+  "algorithm": "DecisionTreeClassifier",
+  "max_depth": 4,
+  "accuracy": 92.31,
+  "tree": {
+    "type": "split",
+    "feature": "Sering BAK",
+    "threshold": 0.5,
+    "left": {
+      "type": "split",
+      "feature": "Jenis Kelamin",
+      "threshold": 0.5,
+      "left": {
+        "type": "split",
+        "feature": "Rambut rontok",
+        "threshold": 0.5,
+        "left": {
+          "type": "split",
+          "feature": "Umur",
+          "threshold": 34.5,
+          "left": {
+            "type": "leaf",
+            "prediction": "Negatif Diabetes",
+            "confidence": 50.0
+          },
+          "right": {
+            "type": "leaf",
+            "prediction": "Positif Diabetes",
+            "confidence": 96.43
+          }
+        },
+        "right": {
+          "type": "split",
+          "feature": "Sering haus",
+          "threshold": 0.5,
+          "left": {
+            "type": "leaf",
+            "prediction": "Negatif Diabetes",
+            "confidence": 100.0
+          },
+          "right": {
+            "type": "leaf",
+            "prediction": "Positif Diabetes",
+            "confidence": 100.0
+          }
+        }
+      },
+      "right": {
+        "type": "split",
+        "feature": "Sering haus",
+        "threshold": 0.5,
+        "left": {
+          "type": "split",
+          "feature": "Mudah marah",
+          "threshold": 0.5,
+          "left": {
+            "type": "leaf",
+            "prediction": "Negatif Diabetes",
+            "confidence": 95.35
+          },
+          "right": {
+            "type": "leaf",
+            "prediction": "Negatif Diabetes",
+            "confidence": 58.82
+          }
+        },
+        "right": {
+          "type": "split",
+          "feature": "Mudah marah",
+          "threshold": 0.5,
+          "left": {
+            "type": "leaf",
+            "prediction": "Negatif Diabetes",
+            "confidence": 54.55
+          },
+          "right": {
+            "type": "leaf",
+            "prediction": "Positif Diabetes",
+            "confidence": 100.0
+          }
+        }
+      }
+    },
+    "right": {
+      "type": "split",
+      "feature": "Umur",
+      "threshold": 69.5,
+      "left": {
+        "type": "split",
+        "feature": "Obesitas",
+        "threshold": 0.5,
+        "left": {
+          "type": "leaf",
+          "prediction": "Positif Diabetes",
+          "confidence": 100.0
+        },
+        "right": {
+          "type": "split",
+          "feature": "Sering haus",
+          "threshold": 0.5,
+          "left": {
+            "type": "leaf",
+            "prediction": "Positif Diabetes",
+            "confidence": 53.85
+          },
+          "right": {
+            "type": "leaf",
+            "prediction": "Positif Diabetes",
+            "confidence": 100.0
+          }
+        }
+      },
+      "right": {
+        "type": "split",
+        "feature": "BB turun drastis",
+        "threshold": 0.5,
+        "left": {
+          "type": "leaf",
+          "prediction": "Negatif Diabetes",
+          "confidence": 100.0
+        },
+        "right": {
+          "type": "leaf",
+          "prediction": "Positif Diabetes",
+          "confidence": 100.0
+        }
+      }
+    }
+  }
+}
