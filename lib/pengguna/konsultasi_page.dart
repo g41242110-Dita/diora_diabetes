@@ -24,6 +24,22 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
     super.dispose();
   }
 
+  int _shiftSortOrder(Doctor doctor) {
+    if (!doctor.isShiftActiveToday ||
+        (doctor.jamMulai == 0 && doctor.jamSelesai == 0)) {
+      return 4;
+    }
+
+    final int mulai = doctor.jamMulai % 24;
+    if (mulai >= 6 && mulai < 12) {
+      return 1;
+    } else if (mulai >= 12 && mulai < 18) {
+      return 2;
+    } else {
+      return 3;
+    }
+  }
+
   String _formatShiftText(Doctor doctor) {
     if (!doctor.isShiftActiveToday ||
         (doctor.jamMulai == 0 && doctor.jamSelesai == 0)) {
@@ -83,7 +99,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
       backgroundColor: const Color(0xFFF1F6FC),
       body: Column(
         children: [
-          // HEADER GRADIENT DENGAN EFEK LIQUID/WAVE
           ClipPath(
             clipper: LiquidHeaderClipper(),
             child: Container(
@@ -134,8 +149,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-
-                  // SEARCH BAR
                   Container(
                     height: 42,
                     decoration: BoxDecoration(
@@ -207,8 +220,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
               ),
             ),
           ),
-
-          // GRID DOKTER REAL-TIME DARI FIREBASE
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
               stream:
@@ -239,11 +250,15 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                 }).toList();
 
                 items.sort((a, b) {
-                  if (a.doctor.isShiftActiveToday ==
-                      b.doctor.isShiftActiveToday) {
-                    return a.doctor.id.compareTo(b.doctor.id);
+                  final int orderA = _shiftSortOrder(a.doctor);
+                  final int orderB = _shiftSortOrder(b.doctor);
+                  if (orderA != orderB) {
+                    return orderA.compareTo(orderB);
                   }
-                  return a.doctor.isShiftActiveToday ? -1 : 1;
+                  if (a.doctor.jamMulai != b.doctor.jamMulai) {
+                    return a.doctor.jamMulai.compareTo(b.doctor.jamMulai);
+                  }
+                  return a.doctor.id.compareTo(b.doctor.id);
                 });
 
                 final filteredItems = _searchQuery.isEmpty
@@ -332,7 +347,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                           },
                           child: Column(
                             children: [
-                              // AREA FOTO DOKTER (ATAS)
                               Expanded(
                                 flex: 62,
                                 child: Padding(
@@ -347,8 +361,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                                           child: _buildDoctorPhoto(item.fotoUrl),
                                         ),
                                       ),
-
-                                      // BADGE STATUS ONLINE / OFFLINE (KIRI ATAS)
                                       Positioned(
                                         top: 8,
                                         left: 8,
@@ -403,8 +415,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                                           ),
                                         ),
                                       ),
-
-                                      // TOMBOL HATI / FAVORIT (KANAN ATAS)
                                       Positioned(
                                         top: 8,
                                         right: 8,
@@ -440,8 +450,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                                           ),
                                         ),
                                       ),
-
-                                      // BADGE RATING (KIRI BAWAH FOTO)
                                       Positioned(
                                         bottom: 8,
                                         left: 8,
@@ -480,15 +488,14 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                                   ),
                                 ),
                               ),
-
-                              // NAMA, SPESIALIS & JADWAL SHIFT (BAWAH)
                               Expanded(
                                 flex: 38,
                                 child: Padding(
                                   padding: const EdgeInsets.fromLTRB(
                                       10, 8, 10, 10),
                                   child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.center,
                                     children: [
                                       Text(
                                         doctor.nama,

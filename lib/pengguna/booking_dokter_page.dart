@@ -144,11 +144,23 @@ class _BookingDokterPageState extends State<BookingDokterPage> {
     final rawData = doctorDoc.data() as BookingMap?;
     if (rawData == null) return null;
 
+    final jadwalShift = rawData['jadwal_shift'];
+    if (jadwalShift is BookingMap) {
+      final normShift = {
+        for (final e in jadwalShift.entries) e.key.trim(): e.value,
+      };
+      final hariKey = _hariLengkap[date.weekday - 1];
+      final entry = normShift[hariKey];
+      if (entry is BookingMap) {
+        return {for (final e in entry.entries) e.key.trim(): e.value};
+      }
+    }
+
     final weekly = rawData['weeklySchedule'];
     if (weekly is BookingMap) {
       final entry = weekly[date.weekday.toString()];
       if (entry is BookingMap) {
-        return entry;
+        return {for (final e in entry.entries) e.key.trim(): e.value};
       }
     }
     return null;
@@ -305,19 +317,22 @@ class _BookingDokterPageState extends State<BookingDokterPage> {
       final int hour = int.parse(parts[0]);
       final int minute = parts.length > 1 ? int.parse(parts[1]) : 0;
 
-      DateTime slotStartDateTime;
-      if (jamMulai > jamSelesai) {
-        if (now.hour >= jamMulai && hour < jamMulai) {
-          slotStartDateTime =
-              DateTime(now.year, now.month, now.day + 1, hour, minute);
-        } else {
-          slotStartDateTime =
-              DateTime(now.year, now.month, now.day, hour, minute);
-        }
-      } else {
-        slotStartDateTime =
-            DateTime(now.year, now.month, now.day, hour, minute);
-      }
+      final bool isOvernightShift = jamMulai > jamSelesai;
+      final DateTime slotStartDateTime = (isOvernightShift && hour < jamMulai)
+          ? DateTime(
+        selected.year,
+        selected.month,
+        selected.day + 1,
+        hour,
+        minute,
+      )
+          : DateTime(
+        selected.year,
+        selected.month,
+        selected.day,
+        hour,
+        minute,
+      );
 
       return slotStartDateTime.isBefore(now);
     } catch (_) {
