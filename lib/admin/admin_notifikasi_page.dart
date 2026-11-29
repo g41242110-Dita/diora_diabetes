@@ -3,7 +3,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'admin_activity_notification_service.dart';
 
-/// Halaman Daftar Notifikasi Masuk untuk Admin (dari ikon lonceng di Beranda)
 class AdminNotifikasiPage extends StatefulWidget {
   const AdminNotifikasiPage({super.key});
 
@@ -12,7 +11,6 @@ class AdminNotifikasiPage extends StatefulWidget {
 }
 
 class _AdminNotifikasiPageState extends State<AdminNotifikasiPage> {
-  // 'all' = Semua, 'screening' = Skrining, 'registration' = Pendaftaran, 'feedback' = Kritik & Saran
   String _selectedCategory = 'all';
 
   bool _isAdminNotification(Map<String, dynamic> data, String? currentUid) {
@@ -41,10 +39,14 @@ class _AdminNotifikasiPageState extends State<AdminNotifikasiPage> {
     final tabIndex = data['initialTabIndex'];
 
     if (type == 'feedback' ||
+        type == 'rating' ||
         title.contains('kritik') ||
         title.contains('saran') ||
+        title.contains('rating') ||
+        title.contains('bintang') ||
         body.contains('kritik') ||
         body.contains('saran') ||
+        body.contains('bintang') ||
         tabIndex == 1) {
       return 'feedback';
     }
@@ -120,6 +122,81 @@ class _AdminNotifikasiPageState extends State<AdminNotifikasiPage> {
     return '$day/$month/${dt.year} · $hour:$minute';
   }
 
+  double? _extractRatingScore(dynamic raw, String body) {
+    if (raw != null) {
+      final cleaned = raw
+          .toString()
+          .replaceAll(RegExp(r'bintang', caseSensitive: false), '')
+          .trim()
+          .replaceAll(',', '.');
+      final parsed = double.tryParse(cleaned);
+      if (parsed != null && parsed > 0) {
+        return parsed.clamp(0, 5);
+      }
+    }
+
+    final match = RegExp(r'(\d+(?:[.,]\d+)?)\s*bintang', caseSensitive: false)
+        .firstMatch(body);
+    if (match != null) {
+      final parsed = double.tryParse(match.group(1)!.replaceAll(',', '.'));
+      if (parsed != null && parsed > 0) {
+        return parsed.clamp(0, 5);
+      }
+    }
+
+    return null;
+  }
+
+  Map<String, String> _parseFeedbackDetails(
+      Map<String, dynamic> data, String body) {
+    String userName = (data['namaUser'] ??
+        data['nama'] ??
+        data['userName'] ??
+        data['name'] ??
+        '')
+        .toString()
+        .trim();
+    String kategori = (data['kategori'] ?? '').toString().trim();
+    String komentar = (data['pesan'] ??
+        data['komentar'] ??
+        data['ulasan'] ??
+        data['review'] ??
+        '')
+        .toString()
+        .trim();
+
+    if (userName.isEmpty || kategori.isEmpty || komentar.isEmpty) {
+      final match = RegExp(r'^(.*?)\s*\[([^\]]+)\]\s*:\s*"(.*)"$', dotAll: true)
+          .firstMatch(body.trim());
+      if (match != null) {
+        if (userName.isEmpty) userName = (match.group(1) ?? '').trim();
+        if (kategori.isEmpty) kategori = (match.group(2) ?? '').trim();
+        if (komentar.isEmpty) komentar = (match.group(3) ?? '').trim();
+      } else if (komentar.isEmpty && body.trim().isNotEmpty) {
+        komentar = body.trim();
+      }
+    }
+
+    return {
+      'userName': userName,
+      'kategori': kategori,
+      'komentar': komentar,
+    };
+  }
+
+  String _resolveSourceFeedbackId(String notifDocId, Map<String, dynamic> data) {
+    final sourceDocId = (data['sourceDocId'] ?? '').toString().trim();
+    if (sourceDocId.isNotEmpty) {
+      return sourceDocId.startsWith('feedback_')
+          ? sourceDocId.replaceFirst('feedback_', '')
+          : sourceDocId;
+    }
+    if (notifDocId.startsWith('feedback_')) {
+      return notifDocId.replaceFirst('feedback_', '');
+    }
+    return '';
+  }
+
   Future<void> _markAllAsRead(List<QueryDocumentSnapshot> docs) async {
     final batch = FirebaseFirestore.instance.batch();
     bool hasUpdates = false;
@@ -134,6 +211,255 @@ class _AdminNotifikasiPageState extends State<AdminNotifikasiPage> {
     if (hasUpdates) {
       await batch.commit();
     }
+  }
+
+  Widget _buildPlainStarRow(double? score, {double size = 16}) {
+    if (score == null || score <= 0) return const SizedBox.shrink();
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: List.generate(5, (index) {
+        final starIndex = index + 1;
+        IconData icon;
+        if (score >= starIndex) {
+          icon = Icons.star_rounded;
+        } else if (score >= starIndex - 0.5) {
+          icon = Icons.star_half_rounded;
+        } else {
+          icon = Icons.star_outline_rounded;
+        }
+        return Icon(
+          icon,
+          size: size,
+          color: const Color(0xFFF59E0B),
+        );
+      }),
+    );
+  }
+
+  Widget _buildLabeledLine({
+    required String label,
+    required String value,
+    required bool isDetailModal,
+  }) {
+    return RichText(
+      maxLines: isDetailModal ? null : 2,
+      overflow: isDetailModal ? TextOverflow.clip : TextOverflow.ellipsis,
+      text: TextSpan(
+        style: TextStyle(
+          fontSize: isDetailModal ? 13.5 : 12,
+          color: const Color(0xFF334155),
+          height: 1.45,
+        ),
+        children: [
+          TextSpan(
+            text: '$label : ',
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          TextSpan(text: value),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStructuredContent({
+    required String category,
+    required String body,
+    required double? ratingScore,
+    Map<String, dynamic>? fbData,
+    required bool isDetailModal,
+  }) {
+    if (category != 'feedback') {
+      if (body.isEmpty) return const SizedBox.shrink();
+      return Text(
+        body,
+        maxLines: isDetailModal ? null : 2,
+        overflow: isDetailModal ? TextOverflow.visible : TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: isDetailModal ? 13.5 : 12,
+          color: const Color(0xFF334155),
+          height: 1.45,
+        ),
+      );
+    }
+
+    final merged = <String, dynamic>{
+      if (fbData != null) ...fbData,
+    };
+    final parsed = _parseFeedbackDetails(merged, body);
+    final userName = parsed['userName'] ?? '';
+    final kategori = parsed['kategori'] ?? '';
+    final komentar = parsed['komentar'] ?? '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (userName.isNotEmpty)
+          Text(
+            userName,
+            style: TextStyle(
+              fontSize: isDetailModal ? 14 : 12.5,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF0F172A),
+            ),
+          ),
+        if (ratingScore != null && ratingScore > 0) ...[
+          const SizedBox(height: 4),
+          _buildPlainStarRow(ratingScore, size: isDetailModal ? 18 : 15),
+        ],
+        if (kategori.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          _buildLabeledLine(
+            label: 'Kategori',
+            value: kategori,
+            isDetailModal: isDetailModal,
+          ),
+        ],
+        if (komentar.isNotEmpty) ...[
+          const SizedBox(height: 3),
+          _buildLabeledLine(
+            label: 'Pesan',
+            value: komentar,
+            isDetailModal: isDetailModal,
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _openDetailSheet(
+      BuildContext context, {
+        required String category,
+        required String title,
+        required String body,
+        required double? ratingScore,
+        Map<String, dynamic>? fbData,
+        required DateTime date,
+      }) {
+    final accentColor = _categoryColor(category);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _categoryIcon(category),
+                            size: 14,
+                            color: accentColor,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _categoryLabel(category),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: accentColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      _formatDate(date),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: _buildStructuredContent(
+                    category: category,
+                    body: body,
+                    ratingScore: ratingScore,
+                    fbData: fbData,
+                    isDetailModal: true,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'Tutup',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -199,122 +525,180 @@ class _AdminNotifikasiPageState extends State<AdminNotifikasiPage> {
                         data['pesan'] ??
                         '')
                         .toString();
+                    final directScore = _extractRatingScore(
+                      data['rating'] ??
+                          data['bintang'] ??
+                          data['stars'] ??
+                          data['star'],
+                      body,
+                    );
                     final isRead =
                         data['isRead'] == true || data['read'] == true;
                     final dt = _parseTimestamp(data);
                     final accentColor = _categoryColor(category);
+                    final feedbackDocId = category == 'feedback'
+                        ? _resolveSourceFeedbackId(doc.id, data)
+                        : '';
 
-                    return InkWell(
-                      onTap: () {
-                        if (!isRead) {
-                          doc.reference.update({'isRead': true});
+                    return FutureBuilder<DocumentSnapshot>(
+                      future: feedbackDocId.isNotEmpty
+                          ? FirebaseFirestore.instance
+                          .collection('feedback')
+                          .doc(feedbackDocId)
+                          .get()
+                          : null,
+                      builder: (context, feedbackSnap) {
+                        final fbData = (feedbackSnap.hasData &&
+                            feedbackSnap.data?.data() != null)
+                            ? feedbackSnap.data!.data()
+                        as Map<String, dynamic>
+                            : null;
+
+                        double? ratingScore = directScore;
+                        if (ratingScore == null && fbData != null) {
+                          ratingScore = _extractRatingScore(
+                            fbData['rating'] ??
+                                fbData['bintang'] ??
+                                fbData['stars'] ??
+                                fbData['star'],
+                            body,
+                          );
                         }
-                      },
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color:
-                          isRead ? Colors.white : const Color(0xFFEEF2FF),
+
+                        return InkWell(
+                          onTap: () {
+                            if (!isRead) {
+                              doc.reference.update({'isRead': true});
+                            }
+                            _openDetailSheet(
+                              context,
+                              category: category,
+                              title: title,
+                              body: body,
+                              ratingScore: ratingScore,
+                              fbData: fbData,
+                              date: dt,
+                            );
+                          },
                           borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: isRead
-                                ? const Color(0xFFE2E8F0)
-                                : const Color(0xFFC7D2FE),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: isRead
+                                  ? Colors.white
+                                  : const Color(0xFFEEF2FF),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
                                 color: isRead
-                                    ? const Color(0xFFF1F5F9)
-                                    : accentColor,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                _categoryIcon(category),
-                                size: 18,
-                                color: isRead ? accentColor : Colors.white,
+                                    ? const Color(0xFFE2E8F0)
+                                    : const Color(0xFFC7D2FE),
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(9),
+                                  decoration: BoxDecoration(
+                                    color: isRead
+                                        ? const Color(0xFFF1F5F9)
+                                        : accentColor,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Icon(
+                                    _categoryIcon(category),
+                                    size: 18,
+                                    color: isRead ? accentColor : Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 2.5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color:
-                                          accentColor.withValues(alpha: 0.12),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          _categoryLabel(category),
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            color: accentColor,
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: accentColor.withValues(
+                                                  alpha: 0.12),
+                                              borderRadius:
+                                              BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              _categoryLabel(category),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: accentColor,
+                                              ),
+                                            ),
                                           ),
+                                          const Spacer(),
+                                          if (!isRead)
+                                            Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFFE11D48),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        title,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: isRead
+                                              ? FontWeight.w700
+                                              : FontWeight.w800,
+                                          color: const Color(0xFF0F172A),
                                         ),
                                       ),
-                                      const Spacer(),
-                                      if (!isRead)
-                                        Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: const BoxDecoration(
-                                            color: Color(0xFFE11D48),
-                                            shape: BoxShape.circle,
+                                      const SizedBox(height: 5),
+                                      _buildStructuredContent(
+                                        category: category,
+                                        body: body,
+                                        ratingScore: ratingScore,
+                                        fbData: fbData,
+                                        isDetailModal: false,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          Text(
+                                            _formatDate(dt),
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF94A3B8),
+                                            ),
                                           ),
-                                        ),
+                                          const Spacer(),
+                                          const Text(
+                                            'Ketuk untuk detail',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF4F46E5),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    title,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: isRead
-                                          ? FontWeight.w700
-                                          : FontWeight.w800,
-                                      color: const Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                  if (body.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      body,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Color(0xFF475569),
-                                        height: 1.35,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    _formatDate(dt),
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF94A3B8),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     );
                   },
                 );
@@ -542,7 +926,6 @@ class _NotifWaveHeaderClipper extends CustomClipper<Path> {
   }
 }
 
-/// Halaman Pengaturan On/Off Notifikasi Admin (dari menu Notifikasi di Profil)
 class NotifikasiAplikasiAdminPage extends StatefulWidget {
   const NotifikasiAplikasiAdminPage({super.key});
 
@@ -611,7 +994,7 @@ class _NotifikasiAplikasiAdminPageState
               value: _aktifkanNotifikasi,
               activeTrackColor: const Color(0xFF4F46E5),
               title: const Text(
-                'Aktifkan Notifikasi Admin',
+                'Notifikasi Pop-up Admin',
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 14,
@@ -619,13 +1002,12 @@ class _NotifikasiAplikasiAdminPageState
                 ),
               ),
               subtitle: const Text(
-                'Izinkan pemberitahuan pop-up & suara di perangkat',
+                'Tampilkan notifikasi pop-up & suara di perangkat',
                 style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
               onChanged: (val) async {
                 setState(() {
                   _aktifkanNotifikasi = val;
-                  if (!val) _notifikasiAktivitasUser = false;
                 });
                 await _updatePrefs();
               },
@@ -639,10 +1021,10 @@ class _NotifikasiAplikasiAdminPageState
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: SwitchListTile(
-              value: _notifikasiAktivitasUser && _aktifkanNotifikasi,
+              value: _notifikasiAktivitasUser,
               activeTrackColor: const Color(0xFF4F46E5),
               title: const Text(
-                'Notifikasi Aktivitas Pengguna',
+                'Notifikasi Aktivitas di Aplikasi',
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 14,
@@ -650,12 +1032,10 @@ class _NotifikasiAplikasiAdminPageState
                 ),
               ),
               subtitle: const Text(
-                'Pendaftaran baru, skrining baru, dan kritik & saran',
+                'Terima notifikasi pendaftaran, skrining, rating, dan kritik & saran di aplikasi',
                 style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
-              onChanged: !_aktifkanNotifikasi
-                  ? null
-                  : (val) async {
+              onChanged: (val) async {
                 setState(() {
                   _notifikasiAktivitasUser = val;
                 });
