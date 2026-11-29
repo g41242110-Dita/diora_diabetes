@@ -27,23 +27,74 @@ class ChatKonsultasiPage extends StatefulWidget {
   State<ChatKonsultasiPage> createState() => _ChatKonsultasiPageState();
 }
 
-class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
+class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
+    with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
   bool _isLoadingSkrining = true;
   bool _sudahSkrining = false;
+  bool _isMarkingRead = false;
 
   String? _editingMessageId;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _cekStatusSkrining();
+    _tandaiPesanMasukTerbaca();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _tandaiPesanMasukTerbaca();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _messageController.dispose();
     super.dispose();
+  }
+
+  Future<void> _tandaiPesanMasukTerbaca() async {
+    if (_isMarkingRead || widget.roomId.trim().isEmpty) return;
+    _isMarkingRead = true;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(widget.roomId)
+          .collection('messages')
+          .get();
+
+      final batch = FirebaseFirestore.instance.batch();
+      int pendingUpdates = 0;
+
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final String senderId = (data['senderId'] ?? '').toString().trim();
+        final bool isRead = data['isRead'] == true;
+
+        if (senderId.isNotEmpty &&
+            senderId != widget.currentUserId.trim() &&
+            !isRead) {
+          batch.update(doc.reference, {
+            'isRead': true,
+            'readAt': FieldValue.serverTimestamp(),
+          });
+          pendingUpdates++;
+        }
+      }
+
+      if (pendingUpdates > 0) {
+        await batch.commit();
+      }
+    } catch (e) {
+      debugPrint('Gagal menandai pesan terbaca: $e');
+    } finally {
+      _isMarkingRead = false;
+    }
   }
 
   String _extractDoctorIdFromRoom() {
@@ -278,6 +329,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
         'timestamp': FieldValue.serverTimestamp(),
         'isScreeningSummary': true,
         'isVerified': false,
+        'isRead': false,
       });
 
       if (!mounted) return;
@@ -294,6 +346,92 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
         SnackBar(content: Text('Gagal melampirkan skrining: $e')),
       );
     }
+  }
+
+  void _bukaPreviewPdfSkrining(Map<String, dynamic> data) {
+    final String fileName =
+    (data['fileName'] ?? 'Hasil_Skrining_Diabetes.pdf').toString();
+    final String tingkatRisiko =
+    (data['tingkatRisiko'] ?? 'Hasil Skrining').toString();
+    final String isiLaporan = (data['text'] ?? '').toString();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          constraints: const BoxConstraints(maxHeight: 540),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      color: Colors.redAccent,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          tingkatRisiko,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF5B4AF4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded,
+                        color: Color(0xFF64748B)),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const Divider(height: 18),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Text(
+                    isiLaporan,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF334155),
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   String _formatTimestamp(Timestamp? timestamp) {
@@ -334,8 +472,6 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
         );
       }
 
-      // Slot dini hari (00.00 - 06.59) pada shift malam (misal 23.00 - 07.00)
-      // berlangsung pada keesokan harinya (baseDate + 1 hari).
       final bool isOvernightSlot = (widget.jamMulai > widget.jamSelesai &&
           startHour < widget.jamMulai) ||
           (startHour < 7 && now.hour >= 7);
@@ -389,10 +525,22 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
         'timestamp': FieldValue.serverTimestamp(),
         'isScreeningSummary': false,
         'isEdited': false,
+        'isRead': false,
       });
     }
 
     _messageController.clear();
+  }
+
+  Widget _buildReadReceiptIcon(bool isRead, {bool onLightBubble = false}) {
+    final Color color = isRead
+        ? const Color(0xFF38BDF8)
+        : (onLightBubble ? const Color(0xFF94A3B8) : Colors.white60);
+    return Icon(
+      Icons.done_all_rounded,
+      size: 14,
+      color: color,
+    );
   }
 
   void _tampilkanDialogAkhiriKonsultasi() {
@@ -800,6 +948,18 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                     }
 
                     final docs = snapshot.data!.docs;
+                    final bool hasUnreadIncoming = docs.any((d) {
+                      final m = d.data() as Map<String, dynamic>;
+                      final sid = (m['senderId'] ?? '').toString().trim();
+                      return sid.isNotEmpty &&
+                          sid != widget.currentUserId.trim() &&
+                          m['isRead'] != true;
+                    });
+                    if (hasUnreadIncoming) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _tandaiPesanMasukTerbaca();
+                      });
+                    }
 
                     return ListView.builder(
                       reverse: true,
@@ -808,8 +968,11 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                       itemBuilder: (context, index) {
                         final doc = docs[index];
                         final data = doc.data() as Map<String, dynamic>;
-                        final bool isMe =
-                            data['senderId'] == widget.currentUserId;
+                        final bool isMe = data['senderId']
+                            .toString()
+                            .trim() ==
+                            widget.currentUserId.trim();
+                        final bool isRead = data['isRead'] == true;
                         final bool isSummary =
                             data['isScreeningSummary'] == true ||
                                 data['type'] == 'pdf';
@@ -818,134 +981,168 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                         _formatTimestamp(data['timestamp'] as Timestamp?);
 
                         if (isSummary) {
-                          final bool isPositif = (data['tingkatRisiko'] ?? '')
-                              .toString()
-                              .toLowerCase()
-                              .contains('positif') ||
-                              (data['tingkatRisiko'] ?? '')
-                                  .toString()
-                                  .toLowerCase()
-                                  .contains('tinggi');
+                          final String tingkatRisiko =
+                          (data['tingkatRisiko'] ?? 'Risiko').toString();
                           final String fileName = (data['fileName'] ??
                               'Hasil_Skrining_Diabetes.pdf')
                               .toString();
 
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(18),
-                              border:
-                              Border.all(color: const Color(0xFFE2E8F0)),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.03),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 3),
+                          return Align(
+                            alignment: isMe
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: GestureDetector(
+                              onTap: () => _bukaPreviewPdfSkrining(data),
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(12),
+                                constraints: BoxConstraints(
+                                  maxWidth:
+                                  MediaQuery.of(context).size.width * 0.80,
                                 ),
-                              ],
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFEEF2FF),
-                                    borderRadius: BorderRadius.circular(12),
+                                decoration: BoxDecoration(
+                                  gradient: isMe
+                                      ? const LinearGradient(
+                                    colors: [
+                                      Color(0xFF5B4AF4),
+                                      Color(0xFF4F46E5),
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  )
+                                      : null,
+                                  color: isMe ? null : Colors.white,
+                                  border: isMe
+                                      ? null
+                                      : Border.all(
+                                      color: const Color(0xFFE2E8F0)),
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: const Radius.circular(18),
+                                    topRight: const Radius.circular(18),
+                                    bottomLeft: isMe
+                                        ? const Radius.circular(18)
+                                        : const Radius.circular(4),
+                                    bottomRight: isMe
+                                        ? const Radius.circular(4)
+                                        : const Radius.circular(18),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: BoxDecoration(
-                                          color: Colors.red.shade50,
-                                          borderRadius:
-                                          BorderRadius.circular(10),
-                                        ),
-                                        child: const Icon(
-                                          Icons.picture_as_pdf_rounded,
-                                          size: 20,
-                                          color: Colors.redAccent,
-                                        ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                      Colors.black.withValues(alpha: 0.05),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: isMe
+                                            ? Colors.white
+                                            .withValues(alpha: 0.14)
+                                            : const Color(0xFFF8FAFC),
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              fileName,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w900,
-                                                color: Color(0xFF0F172A),
-                                              ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius:
+                                              BorderRadius.circular(10),
                                             ),
-                                            const SizedBox(height: 2),
-                                            const Text(
-                                              'Dokumen PDF Skrining Terkirim',
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color: Color(0xFF5B4AF4),
-                                              ),
+                                            child: const Icon(
+                                              Icons.picture_as_pdf_rounded,
+                                              size: 22,
+                                              color: Colors.redAccent,
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  fileName,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                  TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: isMe
+                                                        ? Colors.white
+                                                        : const Color(
+                                                        0xFF0F172A),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  'Dokumen PDF • $tingkatRisiko',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                  TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isMe
+                                                        ? Colors.white70
+                                                        : const Color(
+                                                        0xFFE11D48),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: isPositif
-                                              ? Colors.red.shade50
-                                              : Colors.green.shade50,
-                                          borderRadius:
-                                          BorderRadius.circular(8),
-                                          border: Border.all(
-                                              color: isPositif
-                                                  ? Colors.red.shade200
-                                                  : Colors.green.shade200),
-                                        ),
-                                        child: Text(
-                                          data['tingkatRisiko'] ?? 'Risiko',
+                                    ),
+                                    const SizedBox(height: 7),
+                                    Row(
+                                      mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Ketuk untuk buka dokumen PDF',
                                           style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold,
-                                            color: isPositif
-                                                ? Colors.redAccent
-                                                : Colors.green,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: isMe
+                                                ? Colors.white
+                                                .withValues(alpha: 0.9)
+                                                : const Color(0xFF5B4AF4),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  ),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              jamFormatted,
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                color: isMe
+                                                    ? Colors.white70
+                                                    : const Color(0xFF94A3B8),
+                                              ),
+                                            ),
+                                            if (isMe) ...[
+                                              const SizedBox(width: 4),
+                                              _buildReadReceiptIcon(isRead,
+                                                  onLightBubble: false),
+                                            ],
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  data['text'] ?? '',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFF475569),
-                                    height: 1.45,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Align(
-                                  alignment: Alignment.bottomRight,
-                                  child: Text(
-                                    jamFormatted,
-                                    style: const TextStyle(
-                                        fontSize: 9.5,
-                                        color: Color(0xFF94A3B8)),
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           );
                         }
@@ -1042,6 +1239,11 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
                                               : const Color(0xFF94A3B8),
                                         ),
                                       ),
+                                      if (isMe) ...[
+                                        const SizedBox(width: 4),
+                                        _buildReadReceiptIcon(isRead,
+                                            onLightBubble: false),
+                                      ],
                                     ],
                                   ),
                                 ],
