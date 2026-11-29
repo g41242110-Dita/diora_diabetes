@@ -958,19 +958,13 @@ class _DetailDokterPageState extends State<DetailDokterPage>
                 }
                     : null,
                 icon: Icon(
-                  canBook
-                      ? (isAktif
-                      ? Icons.chat_bubble_rounded
-                      : Icons.calendar_month_rounded)
-                      : Icons.block_rounded,
+                  canBook ? Icons.calendar_month_rounded : Icons.block_rounded,
                   size: 17,
                   color: canBook ? Colors.white : const Color(0xFF64748B),
                 ),
                 label: Text(
                   canBook
-                      ? (isAktif
-                      ? 'Konsultasi Sekarang'
-                      : 'Pilih Jadwal Konsultasi')
+                      ? 'Pilih Jadwal Konsultasi'
                       : 'Dokter Sedang Offline / Libur',
                   style: TextStyle(
                     color: canBook ? Colors.white : const Color(0xFF64748B),
