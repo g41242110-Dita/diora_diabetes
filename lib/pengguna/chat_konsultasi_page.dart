@@ -174,6 +174,16 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
   }
 
   Future<void> _tarikDanKirimHasilSkriningViaPenjepit() async {
+    if (_isSessionBelumMulai()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Sesi belum dimulai. Lampiran baru bisa dikirim pada jam ${widget.slotWaktu}.'),
+        ),
+      );
+      return;
+    }
+
     try {
       final chatRef = FirebaseFirestore.instance
           .collection('chats')
@@ -305,23 +315,56 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
     final now = DateTime.now();
     try {
       final parts = widget.slotWaktu.split('-');
-      if (parts.length < 2) return false;
+      if (parts.isEmpty) return false;
 
       final String startStr = parts[0].trim().replaceAll('.', ':');
       final startParts = startStr.split(':');
       final int startHour = int.parse(startParts[0]);
-      final int startMinute = int.parse(startParts[1]);
+      final int startMinute =
+      startParts.length > 1 ? int.parse(startParts[1]) : 0;
 
-      final DateTime startSession =
-      DateTime(now.year, now.month, now.day, startHour, startMinute);
+      DateTime baseDate = DateTime(now.year, now.month, now.day);
+      final dateMatch =
+      RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(widget.roomId);
+      if (dateMatch != null) {
+        baseDate = DateTime(
+          int.parse(dateMatch.group(1)!),
+          int.parse(dateMatch.group(2)!),
+          int.parse(dateMatch.group(3)!),
+        );
+      }
+
+      // Slot dini hari (00.00 - 06.59) pada shift malam (misal 23.00 - 07.00)
+      // berlangsung pada keesokan harinya (baseDate + 1 hari).
+      final bool isOvernightSlot = (widget.jamMulai > widget.jamSelesai &&
+          startHour < widget.jamMulai) ||
+          (startHour < 7 && now.hour >= 7);
+
+      final DateTime startSession = isOvernightSlot
+          ? DateTime(
+        baseDate.year,
+        baseDate.month,
+        baseDate.day + 1,
+        startHour,
+        startMinute,
+      )
+          : DateTime(
+        baseDate.year,
+        baseDate.month,
+        baseDate.day,
+        startHour,
+        startMinute,
+      );
 
       return now.isBefore(startSession);
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   }
 
   Future<void> _sendMessage() async {
+    if (_isSessionBelumMulai()) return;
+
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
@@ -909,7 +952,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage> {
 
                         return GestureDetector(
                           onLongPress: () {
-                            if (isMe && !isEnded) {
+                            if (isMe && !isEnded && !belumMulai) {
                               setState(() {
                                 _editingMessageId = doc.id;
                                 _messageController.text = data['text'] ?? '';

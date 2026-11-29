@@ -143,12 +143,48 @@ class AdminActivityNotificationService {
 
   void attachContext(BuildContext context) {}
 
-  Future<void> _notifyBoth({
+  Future<void> _saveNotificationToFirestore({
+    required String type,
+    required String sourceDocId,
     required String title,
     required String body,
     required int initialTabIndex,
   }) async {
+    try {
+      final docId = '${type}_$sourceDocId';
+      await FirebaseFirestore.instance
+          .collection('notifications')
+          .doc(docId)
+          .set({
+        'targetRole': 'admin',
+        'type': type,
+        'sourceDocId': sourceDocId,
+        'title': title,
+        'body': body,
+        'initialTabIndex': initialTabIndex,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  Future<void> _notifyBoth({
+    required String type,
+    required String sourceDocId,
+    required String title,
+    required String body,
+    required int initialTabIndex,
+  }) async {
+    await _saveNotificationToFirestore(
+      type: type,
+      sourceDocId: sourceDocId,
+      title: title,
+      body: body,
+      initialTabIndex: initialTabIndex,
+    );
+
     await _showSystemNotification(title: title, body: body);
+
     if (!_inAppController.isClosed) {
       _inAppController.add(
         AdminInAppNotification(
@@ -196,6 +232,8 @@ class AdminActivityNotificationService {
             : (email.contains('@') ? email.split('@').first : 'Pengguna baru');
 
         await _notifyBoth(
+          type: 'registration',
+          sourceDocId: doc.id,
           title: 'Pendaftaran Baru',
           body: '$displayUser baru saja mendaftar di aplikasi Diora.',
           initialTabIndex: 0,
@@ -249,6 +287,8 @@ class AdminActivityNotificationService {
         final statusText = hasil.isNotEmpty ? ' ($hasil)' : '';
 
         await _notifyBoth(
+          type: 'screening',
+          sourceDocId: doc.id,
           title: 'Skrining Diabetes Baru',
           body: '$displayUser telah menyelesaikan skrining$statusText.',
           initialTabIndex: 0,
@@ -296,6 +336,8 @@ class AdminActivityNotificationService {
         final kategoriText = kategori.isNotEmpty ? ' [$kategori]' : '';
 
         await _notifyBoth(
+          type: 'feedback',
+          sourceDocId: doc.id,
           title: 'Kritik & Saran Baru',
           body: shortPesan.isNotEmpty
               ? '$displayUser$kategoriText: "$shortPesan"'

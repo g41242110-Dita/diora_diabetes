@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'doctor_model.dart';
 import 'detail_dokter_page.dart';
 import '../widgets/universal_avatar_helper.dart';
@@ -16,12 +17,94 @@ class KonsultasiPage extends StatefulWidget {
 class _KonsultasiPageState extends State<KonsultasiPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  final Set<String> _favoriteDoctorIds = {};
+  final Set<String> _optimisticFavorites = {};
+  final Set<String> _optimisticUnfavorites = {};
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  String _resolveUserDocId() {
+    final uid = FirebaseAuth.instance.currentUser?.uid.trim();
+    if (uid != null && uid.isNotEmpty) {
+      return uid;
+    }
+    final cleanName =
+    widget.namaUser.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return cleanName.isNotEmpty ? cleanName : 'pengguna_umum';
+  }
+
+  Query _favoriteQuery() {
+    return FirebaseFirestore.instance
+        .collection('favorite_doctors')
+        .where('userId', isEqualTo: _resolveUserDocId());
+  }
+
+  Future<void> _toggleFavorite(String doctorId, bool currentlyFav) async {
+    setState(() {
+      if (currentlyFav) {
+        _optimisticFavorites.remove(doctorId);
+        _optimisticUnfavorites.add(doctorId);
+      } else {
+        _optimisticUnfavorites.remove(doctorId);
+        _optimisticFavorites.add(doctorId);
+      }
+    });
+
+    final String userKey = _resolveUserDocId();
+    final docRef = FirebaseFirestore.instance
+        .collection('favorite_doctors')
+        .doc('${userKey}_$doctorId');
+
+    try {
+      if (currentlyFav) {
+        await docRef.delete();
+      } else {
+        await docRef.set({
+          'userId': userKey,
+          'doctorId': doctorId,
+          'userName': widget.namaUser,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint('Gagal memperbarui favorit dokter: $e');
+      if (!mounted) return;
+      setState(() {
+        _optimisticFavorites.remove(doctorId);
+        _optimisticUnfavorites.remove(doctorId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan favorit: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  bool _isDoctorFavorited(String doctorId, Set<String> firestoreFavorites) {
+    if (_optimisticFavorites.contains(doctorId)) return true;
+    if (_optimisticUnfavorites.contains(doctorId)) return false;
+    return firestoreFavorites.contains(doctorId);
+  }
+
+  int _shiftSortOrder(Doctor doctor) {
+    if (!doctor.isShiftActiveToday ||
+        (doctor.jamMulai == 0 && doctor.jamSelesai == 0)) {
+      return 4;
+    }
+
+    final int mulai = doctor.jamMulai % 24;
+    if (mulai >= 6 && mulai < 12) {
+      return 1;
+    } else if (mulai >= 12 && mulai < 18) {
+      return 2;
+    } else {
+      return 3;
+    }
   }
 
   String _formatShiftText(Doctor doctor) {
@@ -83,7 +166,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
       backgroundColor: const Color(0xFFF1F6FC),
       body: Column(
         children: [
-          // HEADER GRADIENT DENGAN EFEK LIQUID/WAVE
           ClipPath(
             clipper: LiquidHeaderClipper(),
             child: Container(
@@ -134,8 +216,6 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-
-                  // SEARCH BAR
                   Container(
                     height: 42,
                     decoration: BoxDecoration(
@@ -207,348 +287,365 @@ class _KonsultasiPageState extends State<KonsultasiPage> {
               ),
             ),
           ),
-
-          // GRID DOKTER REAL-TIME DARI FIREBASE
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream:
-              FirebaseFirestore.instance.collection('doctors').snapshots(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF5B4AF4)),
-                  );
-                }
-
-                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'Belum ada data dokter di Firestore.',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                    ),
-                  );
-                }
-
-                final rawDocs = snapshot.data!.docs;
-                final List<_DoctorGridItem> items = rawDocs.map((doc) {
-                  final map = doc.data() as Map<String, dynamic>;
-                  return _DoctorGridItem(
-                    doctor: Doctor.fromFirestore(map, doc.id),
-                    fotoUrl: extractRawPhotoData(map),
-                  );
-                }).toList();
-
-                items.sort((a, b) {
-                  if (a.doctor.isShiftActiveToday ==
-                      b.doctor.isShiftActiveToday) {
-                    return a.doctor.id.compareTo(b.doctor.id);
+              stream: _favoriteQuery().snapshots(),
+              builder: (context, favSnapshot) {
+                final Set<String> firestoreFavorites = <String>{};
+                if (favSnapshot.hasData) {
+                  for (final doc in favSnapshot.data!.docs) {
+                    final data = doc.data() as Map<String, dynamic>? ?? {};
+                    final dId = (data['doctorId'] ?? '').toString().trim();
+                    if (dId.isNotEmpty) {
+                      firestoreFavorites.add(dId);
+                    }
                   }
-                  return a.doctor.isShiftActiveToday ? -1 : 1;
-                });
-
-                final filteredItems = _searchQuery.isEmpty
-                    ? items
-                    : items.where((item) {
-                  final nama = item.doctor.nama.toLowerCase();
-                  final spesialis = item.doctor.spesialis.toLowerCase();
-                  return nama.contains(_searchQuery) ||
-                      spesialis.contains(_searchQuery);
-                }).toList();
-
-                if (filteredItems.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.search_off_rounded,
-                            size: 42,
-                            color: const Color(0xFF94A3B8)
-                                .withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Dokter atau spesialis "$_searchQuery" tidak ditemukan.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
                 }
 
-                return GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                  physics: const BouncingScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    childAspectRatio: 0.72,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                  ),
-                  itemCount: filteredItems.length,
-                  itemBuilder: (context, index) {
-                    final item = filteredItems[index];
-                    final doctor = item.doctor;
-                    final bool isOnline = doctor.isShiftActiveToday;
-                    final bool isBusy = doctor.isBusyInChat;
-                    final bool isFav = _favoriteDoctorIds.contains(doctor.id);
-                    final String shiftText = _formatShiftText(doctor);
+                return StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('doctors')
+                      .snapshots(),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(
+                        child:
+                        CircularProgressIndicator(color: Color(0xFF5B4AF4)),
+                      );
+                    }
 
-                    return Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF0F172A)
-                                .withValues(alpha: 0.06),
-                            blurRadius: 14,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(20),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => DetailDokterPage(
-                                  doctor: doctor,
-                                  namaUser: widget.namaUser,
-                                ),
-                              ),
-                            );
-                          },
+                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'Belum ada data dokter di Firestore.',
+                          style:
+                          TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                        ),
+                      );
+                    }
+
+                    final rawDocs = snapshot.data!.docs;
+                    final List<_DoctorGridItem> items = rawDocs.map((doc) {
+                      final map = doc.data() as Map<String, dynamic>;
+                      return _DoctorGridItem(
+                        doctor: Doctor.fromFirestore(map, doc.id),
+                        fotoUrl: extractRawPhotoData(map),
+                      );
+                    }).toList();
+
+                    items.sort((a, b) {
+                      final int orderA = _shiftSortOrder(a.doctor);
+                      final int orderB = _shiftSortOrder(b.doctor);
+                      if (orderA != orderB) {
+                        return orderA.compareTo(orderB);
+                      }
+                      if (a.doctor.jamMulai != b.doctor.jamMulai) {
+                        return a.doctor.jamMulai.compareTo(b.doctor.jamMulai);
+                      }
+                      return a.doctor.id.compareTo(b.doctor.id);
+                    });
+
+                    final filteredItems = _searchQuery.isEmpty
+                        ? items
+                        : items.where((item) {
+                      final nama = item.doctor.nama.toLowerCase();
+                      final spesialis =
+                      item.doctor.spesialis.toLowerCase();
+                      return nama.contains(_searchQuery) ||
+                          spesialis.contains(_searchQuery);
+                    }).toList();
+
+                    if (filteredItems.isEmpty) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
                           child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              // AREA FOTO DOKTER (ATAS)
-                              Expanded(
-                                flex: 62,
-                                child: Padding(
-                                  padding:
-                                  const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                                  child: Stack(
-                                    children: [
-                                      Positioned.fill(
-                                        child: ClipRRect(
-                                          borderRadius:
-                                          BorderRadius.circular(16),
-                                          child: _buildDoctorPhoto(item.fotoUrl),
-                                        ),
-                                      ),
-
-                                      // BADGE STATUS ONLINE / OFFLINE (KIRI ATAS)
-                                      Positioned(
-                                        top: 8,
-                                        left: 8,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.92),
-                                            borderRadius:
-                                            BorderRadius.circular(10),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(
-                                                width: 6,
-                                                height: 6,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: isOnline
-                                                      ? (isBusy
-                                                      ? const Color(
-                                                      0xFFEA580C)
-                                                      : const Color(
-                                                      0xFF16A34A))
-                                                      : const Color(0xFF94A3B8),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                isOnline
-                                                    ? (isBusy
-                                                    ? 'Sesi'
-                                                    : 'Online')
-                                                    : 'Offline',
-                                                style: TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isOnline
-                                                      ? (isBusy
-                                                      ? const Color(
-                                                      0xFFC2410C)
-                                                      : const Color(
-                                                      0xFF15803D))
-                                                      : const Color(0xFF64748B),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-
-                                      // TOMBOL HATI / FAVORIT (KANAN ATAS)
-                                      Positioned(
-                                        top: 8,
-                                        right: 8,
-                                        child: GestureDetector(
-                                          onTap: () {
-                                            setState(() {
-                                              if (isFav) {
-                                                _favoriteDoctorIds
-                                                    .remove(doctor.id);
-                                              } else {
-                                                _favoriteDoctorIds
-                                                    .add(doctor.id);
-                                              }
-                                            });
-                                          },
-                                          child: Container(
-                                            width: 28,
-                                            height: 28,
-                                            decoration: BoxDecoration(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.92),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: Icon(
-                                              isFav
-                                                  ? Icons.favorite_rounded
-                                                  : Icons.favorite_border_rounded,
-                                              size: 16,
-                                              color: isFav
-                                                  ? const Color(0xFFEF4444)
-                                                  : const Color(0xFF2563EB),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-
-                                      // BADGE RATING (KIRI BAWAH FOTO)
-                                      Positioned(
-                                        bottom: 8,
-                                        left: 8,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2.5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF2563EB),
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.star_rounded,
-                                                size: 11,
-                                                color: Colors.white,
-                                              ),
-                                              const SizedBox(width: 2),
-                                              Text(
-                                                _formatRating(doctor.rating),
-                                                style: const TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Colors.white,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                              Icon(
+                                Icons.search_off_rounded,
+                                size: 42,
+                                color: const Color(0xFF94A3B8)
+                                    .withValues(alpha: 0.7),
                               ),
-
-                              // NAMA, SPESIALIS & JADWAL SHIFT (BAWAH)
-                              Expanded(
-                                flex: 38,
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      10, 8, 10, 10),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        doctor.nama,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.bold,
-                                          color: Color(0xFF0F172A),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        mainAxisAlignment:
-                                        MainAxisAlignment.center,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              doctor.spesialis,
-                                              textAlign: TextAlign.center,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w500,
-                                                color: Color(0xFF475569),
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Icon(
-                                            _spesialisIcon(doctor.spesialis),
-                                            size: 13,
-                                            color: const Color(0xFF2563EB),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        shiftText,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: isOnline
-                                              ? const Color(0xFF16A34A)
-                                              : const Color(0xFF94A3B8),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Dokter atau spesialis "$_searchQuery" tidak ditemukan.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: Color(0xFF64748B),
                                 ),
                               ),
                             ],
                           ),
                         ),
+                      );
+                    }
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      physics: const BouncingScrollPhysics(),
+                      gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        childAspectRatio: 0.72,
+                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 14,
                       ),
+                      itemCount: filteredItems.length,
+                      itemBuilder: (context, index) {
+                        final item = filteredItems[index];
+                        final doctor = item.doctor;
+                        final bool isOnline = doctor.isShiftActiveToday;
+                        final bool isBusy = doctor.isBusyInChat;
+                        final bool isFav =
+                        _isDoctorFavorited(doctor.id, firestoreFavorites);
+                        final String shiftText = _formatShiftText(doctor);
+
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF0F172A)
+                                    .withValues(alpha: 0.06),
+                                blurRadius: 14,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => DetailDokterPage(
+                                      doctor: doctor,
+                                      namaUser: widget.namaUser,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Column(
+                                children: [
+                                  Expanded(
+                                    flex: 62,
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          8, 8, 8, 0),
+                                      child: Stack(
+                                        children: [
+                                          Positioned.fill(
+                                            child: ClipRRect(
+                                              borderRadius:
+                                              BorderRadius.circular(16),
+                                              child: _buildDoctorPhoto(
+                                                  item.fotoUrl),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: 8,
+                                            left: 8,
+                                            child: Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.92),
+                                                borderRadius:
+                                                BorderRadius.circular(10),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 6,
+                                                    height: 6,
+                                                    decoration: BoxDecoration(
+                                                      shape: BoxShape.circle,
+                                                      color: isOnline
+                                                          ? (isBusy
+                                                          ? const Color(
+                                                          0xFFEA580C)
+                                                          : const Color(
+                                                          0xFF16A34A))
+                                                          : const Color(
+                                                          0xFF94A3B8),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    isOnline
+                                                        ? (isBusy
+                                                        ? 'Sesi'
+                                                        : 'Online')
+                                                        : 'Offline',
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                      FontWeight.w700,
+                                                      color: isOnline
+                                                          ? (isBusy
+                                                          ? const Color(
+                                                          0xFFC2410C)
+                                                          : const Color(
+                                                          0xFF15803D))
+                                                          : const Color(
+                                                          0xFF64748B),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: 8,
+                                            right: 8,
+                                            child: GestureDetector(
+                                              onTap: () => _toggleFavorite(
+                                                  doctor.id, isFav),
+                                              child: Container(
+                                                width: 28,
+                                                height: 28,
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.92),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(
+                                                  isFav
+                                                      ? Icons.favorite_rounded
+                                                      : Icons
+                                                      .favorite_border_rounded,
+                                                  size: 16,
+                                                  color: isFav
+                                                      ? const Color(0xFFEF4444)
+                                                      : const Color(0xFF2563EB),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            bottom: 8,
+                                            left: 8,
+                                            child: Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF2563EB),
+                                                borderRadius:
+                                                BorderRadius.circular(8),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.star_rounded,
+                                                    size: 11,
+                                                    color: Colors.white,
+                                                  ),
+                                                  const SizedBox(width: 2),
+                                                  Text(
+                                                    _formatRating(doctor.rating),
+                                                    style: const TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                      FontWeight.bold,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 38,
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          10, 8, 10, 10),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                        MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            doctor.nama,
+                                            textAlign: TextAlign.center,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0F172A),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Row(
+                                            mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  doctor.spesialis,
+                                                  textAlign: TextAlign.center,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                  TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: Color(0xFF475569),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Icon(
+                                                _spesialisIcon(
+                                                    doctor.spesialis),
+                                                size: 13,
+                                                color: const Color(0xFF2563EB),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            shiftText,
+                                            textAlign: TextAlign.center,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isOnline
+                                                  ? const Color(0xFF16A34A)
+                                                  : const Color(0xFF94A3B8),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
                 );
