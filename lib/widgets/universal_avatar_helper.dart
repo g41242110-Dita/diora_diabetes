@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
-// Cache global di memori agar Uint8List hasil decode Base64 tidak dibuat ulang
-// setiap StreamBuilder rebuild (mencegah foto berkedip / hilang setelah 2 detik).
 final Map<String, Uint8List> _decodedPhotoCache = {};
 
 String? extractRawPhotoData(Map<String, dynamic>? data) {
   if (data == null) return null;
+
+  final Map<String, dynamic> normalized = {
+    for (final entry in data.entries) entry.key.trim(): entry.value,
+  };
+
   const candidateKeys = [
     'photoBase64',
     'fotoBase64',
@@ -27,7 +30,7 @@ String? extractRawPhotoData(Map<String, dynamic>? data) {
   ];
 
   for (final key in candidateKeys) {
-    final val = data[key];
+    final val = normalized[key];
     if (val != null) {
       final str = val.toString().trim();
       if (str.isNotEmpty) return str;
