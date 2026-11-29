@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -18,6 +17,16 @@ import 'dokter_notifikasi_page.dart';
 import '../widgets/universal_avatar_helper.dart';
 
 typedef BerandaMap = Map<String, dynamic>;
+
+BerandaMap _asBerandaMap(Object? raw) {
+  if (raw is Map<String, dynamic>) {
+    return raw;
+  }
+  if (raw is Map) {
+    return raw.map((key, value) => MapEntry(key.toString(), value));
+  }
+  return <String, dynamic>{};
+}
 
 class DokterBerandaPage extends StatefulWidget {
   final String? doctorId;
@@ -53,6 +62,13 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
       (widget.doctorId != null && widget.doctorId!.trim().isNotEmpty)
           ? widget.doctorId!.trim()
           : '';
+
+  void switchTab(int index) {
+    if (!mounted || currentIndex == index) return;
+    setState(() {
+      currentIndex = index;
+    });
+  }
 
   @override
   void initState() {
@@ -191,11 +207,11 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     );
   }
 
-  bool _isPesanMasukUntukDokter(DocumentSnapshot doc) {
+  bool _isPesanMasukUntukDokter(DocumentSnapshot<BerandaMap> doc) {
     final String docId = _activeDoctorId.trim();
     if (docId.isEmpty) return false;
 
-    final data = doc.data() as BerandaMap? ?? {};
+    final BerandaMap data = _asBerandaMap(doc.data());
 
     final String senderId =
     (data['senderId'] ?? data['sender_id'] ?? '').toString().trim();
@@ -238,7 +254,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
 
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data() as BerandaMap? ?? {};
+          final BerandaMap data = _asBerandaMap(change.doc.data());
           final namaPasien = (data['user_id'] ??
               data['bookedByUserId'] ??
               data['patient_name'] ??
@@ -288,7 +304,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         if (change.type == DocumentChangeType.added) {
           if (!_isPesanMasukUntukDokter(change.doc)) continue;
 
-          final data = change.doc.data() as BerandaMap? ?? {};
+          final BerandaMap data = _asBerandaMap(change.doc.data());
           final String pesanTeks =
           (data['text'] ?? data['message'] ?? 'Mengirim pesan baru...')
               .toString();
@@ -334,8 +350,8 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .snapshots()
         .listen((snapshot) {
       final bool adaYangBelumDibaca = snapshot.docs.any((doc) {
-        final data = doc.data() as BerandaMap?;
-        return data?['is_read'] == false;
+        final BerandaMap data = _asBerandaMap(doc.data());
+        return data['is_read'] == false;
       });
 
       if (adaYangBelumDibaca && mounted && !hasUnreadNotif) {
@@ -349,8 +365,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
 
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data() as BerandaMap?;
-          if (data == null) continue;
+          final BerandaMap data = _asBerandaMap(change.doc.data());
           final String judul =
           (data['title'] ?? 'Pemberitahuan Shift').toString();
           final String pesan =
@@ -529,7 +544,7 @@ class _DokterDashboardContentView extends StatelessWidget {
   });
 
   Widget _buildAntreanPasienAvatar(String namaPasien) {
-    return StreamBuilder<QuerySnapshot>(
+    return StreamBuilder<QuerySnapshot<BerandaMap>>(
       stream: FirebaseFirestore.instance.collection('users').snapshots(),
       builder: (context, userSnap) {
         String? pasienPhoto;
@@ -537,7 +552,7 @@ class _DokterDashboardContentView extends StatelessWidget {
 
         if (userSnap.hasData && targetNama.isNotEmpty) {
           for (final doc in userSnap.data!.docs) {
-            final map = doc.data() as BerandaMap? ?? {};
+            final BerandaMap map = _asBerandaMap(doc.data());
             final String dbNama =
             (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
                 .toString()
@@ -559,7 +574,7 @@ class _DokterDashboardContentView extends StatelessWidget {
         return buildUniversalCircleAvatar(
           rawPhoto: pasienPhoto,
           fallbackLabel: namaPasien,
-          radius: 22,
+          radius: 19,
           backgroundColor: const Color(0xFFEEF2FF),
           accentColor: const Color(0xFF6366F1),
         );
@@ -602,7 +617,7 @@ class _DokterDashboardContentView extends StatelessWidget {
   }
 
   bool _isDokumenHariIni(
-      DocumentSnapshot doc,
+      DocumentSnapshot<BerandaMap> doc,
       BerandaMap msgData,
       String tanggalHariIniIso,
       ) {
@@ -633,11 +648,11 @@ class _DokterDashboardContentView extends StatelessWidget {
     return true;
   }
 
-  bool _isPesanMilikDokter(DocumentSnapshot doc) {
+  bool _isPesanMilikDokter(DocumentSnapshot<BerandaMap> doc) {
     final String docId = doctorId.trim();
     if (docId.isEmpty) return false;
 
-    final data = doc.data() as BerandaMap? ?? {};
+    final BerandaMap data = _asBerandaMap(doc.data());
     final String fieldDoctorId =
     (data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
     if (fieldDoctorId.isNotEmpty) {
@@ -645,8 +660,11 @@ class _DokterDashboardContentView extends StatelessWidget {
     }
 
     final String roomPath = doc.reference.parent.parent?.id ?? '';
-    if (roomPath.isEmpty || !roomPath.contains('_')) return true;
-    return roomPath.split('_').contains(docId);
+    if (roomPath.isNotEmpty && roomPath.contains('_')) {
+      return roomPath.split('_').contains(docId);
+    }
+
+    return true;
   }
 
   String _namaHari(int weekday) {
@@ -688,31 +706,33 @@ class _DokterDashboardContentView extends StatelessWidget {
     return '${_namaHari(date.weekday)}, ${date.day} ${bulanList[date.month]} ${date.year}';
   }
 
-  /// Mengecek shift yang sedang berlangsung saat ini, termasuk shift malam
-  /// dari kemarin (misal Sabtu 23.00 - Minggu 07.00) saat pukul 00.00 - 06.59.
   BerandaMap? _getOngoingNightOrTodayShift(BerandaMap jadwalShift) {
     final now = DateTime.now();
     final int jamSekarang = now.hour;
 
-    // 1. Cek shift malam kemarin yang masih berjalan lewat tengah malam
     if (jamSekarang < 7) {
       final kemarin = now.subtract(const Duration(days: 1));
       final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
-      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
-        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-        if (mulai > selesai && jamSekarang < selesai) {
-          return shiftKemarin;
+      final shiftKemarin = jadwalShift[hariKemarin];
+      if (shiftKemarin is Map) {
+        final mapKemarin = _asBerandaMap(shiftKemarin);
+        if (mapKemarin['isActive'] == true) {
+          final int mulai = (mapKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+          final int selesai = (mapKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+          if (mulai > selesai && jamSekarang < selesai) {
+            return mapKemarin;
+          }
         }
       }
     }
 
-    // 2. Cek shift hari ini yang aktif
     final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      return shiftHariIni;
+    final shiftHariIni = jadwalShift[hariIni];
+    if (shiftHariIni is Map) {
+      final mapHariIni = _asBerandaMap(shiftHariIni);
+      if (mapHariIni['isActive'] == true) {
+        return mapHariIni;
+      }
     }
 
     return null;
@@ -725,23 +745,29 @@ class _DokterDashboardContentView extends StatelessWidget {
     if (jamSekarang < 7) {
       final kemarin = now.subtract(const Duration(days: 1));
       final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
-      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
-        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-        if (mulai > selesai && jamSekarang < selesai) return true;
+      final shiftKemarin = jadwalShift[hariKemarin];
+      if (shiftKemarin is Map) {
+        final mapKemarin = _asBerandaMap(shiftKemarin);
+        if (mapKemarin['isActive'] == true) {
+          final int mulai = (mapKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+          final int selesai = (mapKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+          if (mulai > selesai && jamSekarang < selesai) return true;
+        }
       }
     }
 
     final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      final int mulai = (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
-      final int selesai = (shiftHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
-      if (mulai < selesai) {
-        if (jamSekarang >= mulai && jamSekarang < selesai) return true;
-      } else {
-        if (jamSekarang >= mulai || jamSekarang < selesai) return true;
+    final shiftHariIni = jadwalShift[hariIni];
+    if (shiftHariIni is Map) {
+      final mapHariIni = _asBerandaMap(shiftHariIni);
+      if (mapHariIni['isActive'] == true) {
+        final int mulai = (mapHariIni['jamMulai'] as num?)?.toInt() ?? 7;
+        final int selesai = (mapHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
+        if (mulai < selesai) {
+          if (jamSekarang >= mulai && jamSekarang < selesai) return true;
+        } else {
+          if (jamSekarang >= mulai || jamSekarang < selesai) return true;
+        }
       }
     }
 
@@ -773,14 +799,13 @@ class _DokterDashboardContentView extends StatelessWidget {
     final String tanggalKemarinIso =
     _formatDateIso(sekarang.subtract(const Duration(days: 1)));
     final String tanggalLengkap = _formatTanggalIndonesia(sekarang);
+    final double topInset = MediaQuery.of(context).padding.top;
 
-    // Jika sedang shift malam dini hari (00.00 - 06.59), tanggal booking shift
-    // tercatat di tanggal hari mulainya (kemarin).
     final List<String> activeBookingDates = sekarang.hour < 7
         ? [tanggalHariIniIso, tanggalKemarinIso]
         : [tanggalHariIniIso];
 
-    return StreamBuilder<DocumentSnapshot>(
+    return StreamBuilder<DocumentSnapshot<BerandaMap>>(
       stream: FirebaseFirestore.instance
           .collection('doctors')
           .doc(doctorId)
@@ -789,14 +814,14 @@ class _DokterDashboardContentView extends StatelessWidget {
         String namaDokter = 'dr. Spesialis';
         String spesialisasi = 'Dokter Spesialis Penyakit Dalam';
         bool sedangPraktik = false;
-        BerandaMap jadwalShift = {};
+        BerandaMap jadwalShift = <String, dynamic>{};
         String? doctorRawPhoto;
 
         if (doctorSnapshot.hasData && doctorSnapshot.data!.exists) {
-          final docData = doctorSnapshot.data!.data() as BerandaMap;
-          namaDokter = docData['nama'] ?? namaDokter;
-          spesialisasi = docData['spesialis'] ?? spesialisasi;
-          jadwalShift = (docData['jadwal_shift'] as BerandaMap?) ?? {};
+          final BerandaMap docData = _asBerandaMap(doctorSnapshot.data!.data());
+          namaDokter = (docData['nama'] ?? namaDokter).toString();
+          spesialisasi = (docData['spesialis'] ?? spesialisasi).toString();
+          jadwalShift = _asBerandaMap(docData['jadwal_shift']);
           sedangPraktik = _cekSedangPraktik(jadwalShift);
           doctorRawPhoto = extractRawPhotoData(docData);
         }
@@ -804,7 +829,7 @@ class _DokterDashboardContentView extends StatelessWidget {
         final String kodeJamShift = _getKodeJamShiftHariIni(jadwalShift);
         final String subtitelShift = _getSubtitelShiftHariIni(jadwalShift);
 
-        return StreamBuilder<QuerySnapshot>(
+        return StreamBuilder<QuerySnapshot<BerandaMap>>(
           stream: FirebaseFirestore.instance
               .collection('consultation_bookings')
               .where('doctor_id', isEqualTo: doctorId)
@@ -814,7 +839,7 @@ class _DokterDashboardContentView extends StatelessWidget {
             final bookingDocs = bookingSnapshot.data?.docs ?? [];
             final int totalKonsulHariIni = bookingDocs.length;
 
-            return StreamBuilder<QuerySnapshot>(
+            return StreamBuilder<QuerySnapshot<BerandaMap>>(
               stream: FirebaseFirestore.instance
                   .collectionGroup('messages')
                   .snapshots(),
@@ -824,7 +849,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                 if (messageSnapshot.hasData) {
                   for (final doc in messageSnapshot.data!.docs) {
                     if (!_isPesanMilikDokter(doc)) continue;
-                    final msgData = doc.data() as BerandaMap;
+                    final BerandaMap msgData = _asBerandaMap(doc.data());
                     if (_isDokumenPdfSkriningData(msgData) &&
                         (_isDokumenHariIni(doc, msgData, tanggalHariIniIso) ||
                             (sekarang.hour < 7 &&
@@ -840,284 +865,326 @@ class _DokterDashboardContentView extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.only(
-                            top: 50.0, left: 20.0, right: 20.0, bottom: 32.0),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Color(0xFF4338CA),
-                              Color(0xFF6366F1),
-                              Color(0xFF818CF8),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                      Stack(
+                        children: [
+                          ClipPath(
+                            clipper: const _DokterWaveHeaderClipper(offsetY: 6),
+                            child: Container(
+                              width: double.infinity,
+                              height: topInset + 136,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    const Color(0xFF4F46E5)
+                                        .withValues(alpha: 0.22),
+                                    const Color(0xFF818CF8)
+                                        .withValues(alpha: 0.22),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                          borderRadius: BorderRadius.only(
-                            bottomLeft: Radius.circular(32),
-                            bottomRight: Radius.circular(32),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.1),
-                                            blurRadius: 8,
+                          ClipPath(
+                            clipper: const _DokterWaveHeaderClipper(offsetY: 0),
+                            child: Container(
+                              width: double.infinity,
+                              height: topInset + 130,
+                              padding: EdgeInsets.fromLTRB(
+                                  18.0, topInset + 8.0, 18.0, 20.0),
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color(0xFF4338CA),
+                                    Color(0xFF6366F1),
+                                    Color(0xFF818CF8),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.all(2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white,
+                                                shape: BoxShape.circle,
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black
+                                                        .withValues(alpha: 0.1),
+                                                    blurRadius: 8,
+                                                  ),
+                                                ],
+                                              ),
+                                              child: buildUniversalCircleAvatar(
+                                                rawPhoto: doctorRawPhoto,
+                                                fallbackLabel: namaDokter,
+                                                radius: 19,
+                                                backgroundColor:
+                                                const Color(0xFFEEF2FF),
+                                                accentColor:
+                                                const Color(0xFF6366F1),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                                children: [
+                                                  const Text(
+                                                    'Selamat Datang,',
+                                                    style: TextStyle(
+                                                      color: Color(0xFFE0E7FF),
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 1),
+                                                  Text(
+                                                    namaDokter,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                    TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 15,
+                                                      fontWeight: FontWeight.w900,
+                                                      letterSpacing: 0.2,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Container(
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.15),
+                                              borderRadius:
+                                              BorderRadius.circular(14),
+                                            ),
+                                            child: IconButton(
+                                              onPressed: onNotificationTap,
+                                              constraints: const BoxConstraints(),
+                                              padding: const EdgeInsets.all(7),
+                                              icon: const Icon(
+                                                Icons
+                                                    .notifications_active_rounded,
+                                                color: Colors.white,
+                                                size: 19,
+                                              ),
+                                            ),
                                           ),
+                                          if (hasUnreadNotif)
+                                            Positioned(
+                                              top: 4,
+                                              right: 4,
+                                              child: Container(
+                                                width: 10,
+                                                height: 10,
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFEF4444),
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: Colors.white,
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
                                         ],
                                       ),
-                                      child: buildUniversalCircleAvatar(
-                                        rawPhoto: doctorRawPhoto,
-                                        fallbackLabel: namaDokter,
-                                        radius: 22,
-                                        backgroundColor:
-                                        const Color(0xFFEEF2FF),
-                                        accentColor: const Color(0xFF6366F1),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Column(
-                                      crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Selamat Datang,',
-                                          style: TextStyle(
-                                            color: Color(0xFFE0E7FF),
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        SizedBox(
-                                          width: MediaQuery.of(context)
-                                              .size
-                                              .width *
-                                              0.55,
-                                          child: Text(
-                                            namaDokter,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w900,
-                                              letterSpacing: 0.2,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.15),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: IconButton(
-                                        onPressed: onNotificationTap,
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.all(8),
-                                        icon: const Icon(
-                                          Icons.notifications_active_rounded,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ),
-                                    if (hasUnreadNotif)
-                                      Positioned(
-                                        top: 5,
-                                        right: 5,
-                                        child: Container(
-                                          width: 10,
-                                          height: 10,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFEF4444),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: Colors.white,
-                                              width: 1.5,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 5),
-                                    decoration: BoxDecoration(
-                                      color:
-                                      Colors.white.withValues(alpha: 0.2),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.verified_rounded,
-                                            color: Colors.amberAccent,
-                                            size: 13),
-                                        const SizedBox(width: 5),
-                                        Flexible(
-                                          child: Text(
-                                            spesialisasi,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: sedangPraktik
-                                        ? const Color(0xFF059669)
-                                        : const Color(0xFF475569),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                  const SizedBox(height: 8),
+                                  Row(
                                     children: [
-                                      Icon(
-                                        sedangPraktik
-                                            ? Icons.access_time_rounded
-                                            : Icons.bedtime_rounded,
-                                        color: Colors.white,
-                                        size: 12,
+                                      Flexible(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 3.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.2),
+                                            borderRadius:
+                                            BorderRadius.circular(20),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.verified_rounded,
+                                                color: Colors.amberAccent,
+                                                size: 12.5,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Flexible(
+                                                child: Text(
+                                                  spesialisasi,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                  TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        sedangPraktik
-                                            ? 'Siap Praktik'
-                                            : 'Di Luar Jam Shift',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w800,
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 9, vertical: 3.5),
+                                        decoration: BoxDecoration(
+                                          color: sedangPraktik
+                                              ? const Color(0xFF059669)
+                                              : const Color(0xFF475569),
+                                          borderRadius:
+                                          BorderRadius.circular(20),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              sedangPraktik
+                                                  ? Icons.access_time_rounded
+                                                  : Icons.bedtime_rounded,
+                                              color: Colors.white,
+                                              size: 11.5,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              sedangPraktik
+                                                  ? 'Siap Praktik'
+                                                  : 'Di Luar Jam Shift',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 4),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
                         child: Container(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
                               colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
                             ),
-                            borderRadius: BorderRadius.circular(20),
+                            borderRadius: BorderRadius.circular(16),
                             boxShadow: [
                               BoxShadow(
                                 color: Colors.black.withValues(alpha: 0.08),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
                               ),
                             ],
                           ),
                           child: Row(
                             children: [
                               Container(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.all(8.5),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF6366F1)
                                       .withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius: BorderRadius.circular(11),
                                 ),
-                                child: const Icon(Icons.event_note_rounded,
-                                    color: Color(0xFF818CF8), size: 26),
+                                child: const Icon(
+                                  Icons.event_note_rounded,
+                                  color: Color(0xFF818CF8),
+                                  size: 20,
+                                ),
                               ),
-                              const SizedBox(width: 14),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
-                                      mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
                                       children: [
-                                        const Text(
-                                          'Ringkasan Praktik',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w900,
+                                        const Expanded(
+                                          child: Text(
+                                            'Ringkasan Praktik',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w900,
+                                            ),
                                           ),
                                         ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.12),
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                          child: Text(
-                                            tanggalLengkap,
-                                            style: const TextStyle(
-                                              color: Color(0xFFC7D2FE),
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.12),
+                                              borderRadius:
+                                              BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              tanggalLengkap,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Color(0xFFC7D2FE),
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 4),
+                                    const SizedBox(height: 2.5),
                                     Text(
                                       totalKonsulHariIni > 0
                                           ? 'Terdapat $totalKonsulHariIni jadwal konsultasi pasien aktif dan $totalPdfSkriningHariIni laporan PDF masuk.'
                                           : 'Belum ada jadwal pasien masuk hari ini. Terdapat $totalPdfSkriningHariIni laporan PDF skrining hari ini.',
                                       style: const TextStyle(
                                         color: Color(0xFF94A3B8),
-                                        fontSize: 11,
+                                        fontSize: 10.5,
                                         fontWeight: FontWeight.w500,
-                                        height: 1.35,
+                                        height: 1.25,
                                       ),
                                     ),
                                   ],
@@ -1127,7 +1194,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 10),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
                         child: Column(
@@ -1136,30 +1203,26 @@ class _DokterDashboardContentView extends StatelessWidget {
                             const Text(
                               'Menu Utama & Layanan',
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF0F172A),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 6),
                             GridView.count(
                               crossAxisCount: 2,
                               shrinkWrap: true,
                               physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: 12,
-                              crossAxisSpacing: 12,
-                              childAspectRatio: 1.32,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              childAspectRatio: 1.46,
                               children: [
                                 GestureDetector(
                                   onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 2;
-                                      });
-                                    }
+                                    context
+                                        .findAncestorStateOfType<
+                                        DokterBerandaPageState>()
+                                        ?.switchTab(2);
                                   },
                                   child: _buildMetricCard(
                                     icon: Icons.chat_bubble_rounded,
@@ -1174,14 +1237,10 @@ class _DokterDashboardContentView extends StatelessWidget {
                                 ),
                                 GestureDetector(
                                   onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 1;
-                                      });
-                                    }
+                                    context
+                                        .findAncestorStateOfType<
+                                        DokterBerandaPageState>()
+                                        ?.switchTab(1);
                                   },
                                   child: _buildMetricCard(
                                     icon: Icons.picture_as_pdf_rounded,
@@ -1196,14 +1255,10 @@ class _DokterDashboardContentView extends StatelessWidget {
                                 ),
                                 GestureDetector(
                                   onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 3;
-                                      });
-                                    }
+                                    context
+                                        .findAncestorStateOfType<
+                                        DokterBerandaPageState>()
+                                        ?.switchTab(3);
                                   },
                                   child: _buildMetricCard(
                                     icon: Icons.local_hospital_rounded,
@@ -1239,7 +1294,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 10),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
                         child: Row(
@@ -1248,7 +1303,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                             Text(
                               'Antrean Pasien (${sekarang.day}/${sekarang.month}/${sekarang.year})',
                               style: const TextStyle(
-                                fontSize: 15,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF0F172A),
                               ),
@@ -1256,7 +1311,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                             const Text(
                               'Live Cloud',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
                                 color: Color(0xFF6366F1),
                               ),
@@ -1268,21 +1323,21 @@ class _DokterDashboardContentView extends StatelessWidget {
                       if (bookingDocs.isEmpty)
                         Container(
                           margin: const EdgeInsets.symmetric(horizontal: 16),
-                          padding: const EdgeInsets.all(22),
+                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
                           child: Column(
                             children: [
                               Icon(Icons.event_busy_rounded,
-                                  size: 36, color: Colors.grey.shade400),
-                              const SizedBox(height: 8),
+                                  size: 26, color: Colors.grey.shade400),
+                              const SizedBox(height: 4),
                               const Text(
                                 'Belum ada pasien yang booking konsultasi hari ini.',
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                   color: Color(0xFF64748B),
                                 ),
@@ -1297,8 +1352,8 @@ class _DokterDashboardContentView extends StatelessWidget {
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: bookingDocs.length,
                           itemBuilder: (context, index) {
-                            final data =
-                            bookingDocs[index].data() as BerandaMap;
+                            final BerandaMap data =
+                            _asBerandaMap(bookingDocs[index].data());
                             final namaPasien = (data['user_id'] ??
                                 data['bookedByUserId'] ??
                                 'Pasien')
@@ -1331,16 +1386,16 @@ class _DokterDashboardContentView extends StatelessWidget {
                               child: Container(
                                 margin: const EdgeInsets.symmetric(
                                     horizontal: 16, vertical: 5),
-                                padding: const EdgeInsets.all(14),
+                                padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
-                                  borderRadius: BorderRadius.circular(18),
+                                  borderRadius: BorderRadius.circular(14),
                                   boxShadow: [
                                     BoxShadow(
                                       color:
                                       Colors.black.withValues(alpha: 0.03),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 3),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
                                     ),
                                   ],
                                   border: Border.all(
@@ -1349,7 +1404,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                 child: Row(
                                   children: [
                                     _buildAntreanPasienAvatar(namaPasien),
-                                    const SizedBox(width: 14),
+                                    const SizedBox(width: 10),
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment:
@@ -1366,7 +1421,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                                   overflow:
                                                   TextOverflow.ellipsis,
                                                   style: const TextStyle(
-                                                    fontSize: 13.5,
+                                                    fontSize: 13,
                                                     fontWeight: FontWeight.w900,
                                                     color: Color(0xFF0F172A),
                                                   ),
@@ -1376,8 +1431,8 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               Container(
                                                 padding:
                                                 const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 3),
+                                                    horizontal: 7,
+                                                    vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color:
                                                   const Color(0xFFEEF2FF),
@@ -1387,7 +1442,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                                 child: Text(
                                                   jamSesi,
                                                   style: const TextStyle(
-                                                    fontSize: 10.5,
+                                                    fontSize: 10,
                                                     color: Color(0xFF6366F1),
                                                     fontWeight: FontWeight.w900,
                                                   ),
@@ -1395,22 +1450,22 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               ),
                                             ],
                                           ),
-                                          const SizedBox(height: 5),
+                                          const SizedBox(height: 2.5),
                                           Row(
                                             children: [
                                               Container(
-                                                width: 7,
-                                                height: 7,
+                                                width: 6.5,
+                                                height: 6.5,
                                                 decoration: const BoxDecoration(
                                                   color: Colors.green,
                                                   shape: BoxShape.circle,
                                                 ),
                                               ),
-                                              const SizedBox(width: 6),
+                                              const SizedBox(width: 5),
                                               const Text(
                                                 'Terkonfirmasi',
                                                 style: TextStyle(
-                                                  fontSize: 11,
+                                                  fontSize: 10.5,
                                                   fontWeight: FontWeight.w800,
                                                   color: Colors.green,
                                                 ),
@@ -1419,7 +1474,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               Text(
                                                 '• $tanggal',
                                                 style: const TextStyle(
-                                                  fontSize: 11,
+                                                  fontSize: 10.5,
                                                   color: Color(0xFF64748B),
                                                   fontWeight: FontWeight.w600,
                                                 ),
@@ -1429,11 +1484,11 @@ class _DokterDashboardContentView extends StatelessWidget {
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 6),
                                     const Icon(
                                       Icons.arrow_forward_ios_rounded,
                                       color: Color(0xFF94A3B8),
-                                      size: 14,
+                                      size: 13,
                                     ),
                                   ],
                                 ),
@@ -1441,7 +1496,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                             );
                           },
                         ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 12),
                     ],
                   ),
                 );
@@ -1462,10 +1517,10 @@ class _DokterDashboardContentView extends StatelessWidget {
     required String subtitle,
   }) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
       decoration: BoxDecoration(
         color: bgCardColor,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: primaryColor.withValues(alpha: 0.18),
           width: 1.2,
@@ -1473,8 +1528,8 @@ class _DokterDashboardContentView extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: primaryColor.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -1487,10 +1542,10 @@ class _DokterDashboardContentView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                   boxShadow: [
                     BoxShadow(
                       color: primaryColor.withValues(alpha: 0.1),
@@ -1499,12 +1554,12 @@ class _DokterDashboardContentView extends StatelessWidget {
                     ),
                   ],
                 ),
-                child: Icon(icon, color: primaryColor, size: 20),
+                child: Icon(icon, color: primaryColor, size: 16.5),
               ),
               Text(
                 metricValue,
                 style: const TextStyle(
-                  fontSize: 22,
+                  fontSize: 19,
                   fontWeight: FontWeight.w900,
                   color: Color(0xFF0F172A),
                   letterSpacing: -0.5,
@@ -1520,18 +1575,18 @@ class _DokterDashboardContentView extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w900,
                   color: Color(0xFF0F172A),
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 1),
               Text(
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 10,
                   color: Color(0xFF475569),
                   fontWeight: FontWeight.w700,
                 ),
@@ -1541,5 +1596,28 @@ class _DokterDashboardContentView extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _DokterWaveHeaderClipper extends CustomClipper<Path> {
+  final double offsetY;
+  const _DokterWaveHeaderClipper({this.offsetY = 0});
+
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    final h = size.height - offsetY;
+    path.lineTo(0, h - 16);
+    path.quadraticBezierTo(
+        size.width * 0.25, h + 3, size.width * 0.52, h - 10);
+    path.quadraticBezierTo(size.width * 0.80, h - 22, size.width, h - 7);
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _DokterWaveHeaderClipper oldClipper) {
+    return oldClipper.offsetY != offsetY;
   }
 }
