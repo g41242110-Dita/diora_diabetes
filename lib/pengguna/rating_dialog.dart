@@ -130,56 +130,69 @@ class _RatingDialogState extends State<RatingDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Column(
-        children: [
-          const Icon(Icons.stars_rounded, color: Color(0xFF6679F4), size: 48),
-          const SizedBox(height: 8),
-          const Text(
-            'Beri Rating Dokter',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-      content: SingleChildScrollView(
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const Icon(Icons.stars_rounded, color: Color(0xFF6679F4), size: 42),
+            const SizedBox(height: 6),
+            const Text(
+              'Beri Rating Dokter',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
               'Bagaimana pengalaman konsultasi Anda dengan ${widget.doctor.nama}?',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF64748B),
+                height: 1.35,
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: List.generate(5, (index) {
                 final starValue = index + 1;
-                return IconButton(
-                  icon: Icon(
-                    starValue <= _selectedRating
-                        ? Icons.star_rounded
-                        : Icons.star_border_rounded,
-                    color: Colors.amber,
-                    size: 32,
-                  ),
-                  onPressed: _isSubmitting
+                return InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: _isSubmitting
                       ? null
                       : () {
                     setState(() {
                       _selectedRating = starValue;
                     });
                   },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                    child: Icon(
+                      starValue <= _selectedRating
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      color: Colors.amber,
+                      size: 30,
+                    ),
+                  ),
                 );
               }),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             TextField(
               controller: _ulasanController,
+              minLines: 2,
               maxLines: 3,
               enabled: !_isSubmitting,
-              style: const TextStyle(fontSize: 12),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF0F172A)),
               decoration: InputDecoration(
                 hintText: 'Tuliskan ulasan Anda (opsional)...',
                 hintStyle: const TextStyle(fontSize: 12, color: Colors.grey),
@@ -187,35 +200,64 @@ class _RatingDialogState extends State<RatingDialog> {
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: Colors.grey.shade300),
                 ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: Colors.grey.shade300),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFF6679F4)),
+                ),
                 contentPadding: const EdgeInsets.all(12),
               ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed:
+                  _isSubmitting ? null : () => Navigator.pop(context, false),
+                  child: const Text(
+                    'Lewati',
+                    style: TextStyle(
+                      color: Colors.grey,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF6679F4),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 10),
+                    elevation: 0,
+                  ),
+                  onPressed: _isSubmitting ? null : _submitRating,
+                  child: _isSubmitting
+                      ? const SizedBox(
+                    height: 16,
+                    width: 16,
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2),
+                  )
+                      : const Text(
+                    'Kirim',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
-          child: const Text('Lewati', style: TextStyle(color: Colors.grey)),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF6679F4),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          onPressed: _isSubmitting ? null : _submitRating,
-          child: _isSubmitting
-              ? const SizedBox(
-            height: 16,
-            width: 16,
-            child: CircularProgressIndicator(
-                color: Colors.white, strokeWidth: 2),
-          )
-              : const Text('Kirim', style: TextStyle(color: Colors.white)),
-        ),
-      ],
     );
   }
 }
