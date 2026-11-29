@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'auth_router.dart';
 import 'pengguna/firebase_options.dart';
 import 'pengguna/onboarding_page.dart';
+import 'pengguna/notification_service.dart';
 
 /// true  = setiap aplikasi dibuka SELALU harus login dulu
 /// false = sesi login terakhir dipertahankan (langsung masuk sesuai role)
@@ -17,6 +18,8 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  await NotificationService().initNotification();
 
   if (wajibLoginSetiapBukaApp) {
     await FirebaseAuth.instance.signOut();
@@ -30,9 +33,10 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
+      navigatorKey: appNavigatorKey,
       debugShowCheckedModeBanner: false,
-      home: SplashScreen(),
+      home: const SplashScreen(),
     );
   }
 }
@@ -58,12 +62,14 @@ class _SplashScreenState extends State<SplashScreen> {
     if (!mounted) return;
 
     if (wajibLoginSetiapBukaApp && FirebaseAuth.instance.currentUser != null) {
+      NotificationService().stopUserNotificationListener();
       await FirebaseAuth.instance.signOut();
     }
 
     final User? user = FirebaseAuth.instance.currentUser;
 
     if (user == null) {
+      NotificationService().stopUserNotificationListener();
       _navigateTo(const OnboardingPage());
       return;
     }
@@ -73,11 +79,13 @@ class _SplashScreenState extends State<SplashScreen> {
       if (!mounted) return;
 
       if (halaman == null) {
+        NotificationService().stopUserNotificationListener();
         await FirebaseAuth.instance.signOut();
         _navigateTo(const OnboardingPage());
         return;
       }
 
+      NotificationService().startUserNotificationListener();
       _navigateTo(halaman);
     } catch (e) {
       debugPrint('Gagal memeriksa akun dari Firestore: $e');
@@ -160,6 +168,7 @@ class _SplashScreenState extends State<SplashScreen> {
                 ),
                 TextButton(
                   onPressed: () async {
+                    NotificationService().stopUserNotificationListener();
                     await FirebaseAuth.instance.signOut();
                     if (!mounted) return;
                     _navigateTo(const OnboardingPage());
@@ -187,8 +196,8 @@ class _SplashScreenState extends State<SplashScreen> {
             'assets/HAL UTAMA.png',
             width: double.infinity,
             height: double.infinity,
-            fit: BoxFit.contain, // Menjaga rasio & posisi desain agar tidak terdistorsi
-            filterQuality: FilterQuality.high, // Memaksa render anti-aliasing HD tinggi
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
             errorBuilder: (context, error, stackTrace) {
               return Container(
                 color: const Color(0xFF5B71F5),
