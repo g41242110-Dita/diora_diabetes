@@ -26,11 +26,19 @@ class AdminActivityNotificationService {
   static const String _keyKnownUserIds = 'admin_known_user_ids';
   static const String _keyKnownScreeningIds = 'admin_known_screening_ids';
   static const String _keyKnownFeedbackIds = 'admin_known_feedback_ids';
+  static const String _keyKnownRatingIds = 'admin_known_rating_ids';
 
   static const String _channelId = 'diora_admin_activity_channel';
   static const String _channelName = 'Aktivitas Pengguna Admin';
   static const String _channelDescription =
-      'Notifikasi saat ada pendaftaran, skrining, atau kritik dan saran baru di Diora';
+      'Notifikasi saat ada pendaftaran, skrining, rating, atau kritik dan saran baru di Diora';
+
+  static const List<String> _ratingCollections = [
+    'ratings',
+    'rating',
+    'ulasan',
+    'app_ratings',
+  ];
 
   final FlutterLocalNotificationsPlugin _localNotifications =
   FlutterLocalNotificationsPlugin();
@@ -44,6 +52,7 @@ class AdminActivityNotificationService {
   StreamSubscription<QuerySnapshot>? _usersSub;
   StreamSubscription<QuerySnapshot>? _screeningsSub;
   StreamSubscription<QuerySnapshot>? _feedbackSub;
+  final List<StreamSubscription<QuerySnapshot>> _ratingSubs = [];
 
   bool _isLocalNotifInitialized = false;
   bool _aktifkanNotifikasi = true;
@@ -52,9 +61,11 @@ class AdminActivityNotificationService {
   Set<String> _knownUserIds = {};
   Set<String> _knownScreeningIds = {};
   Set<String> _knownFeedbackIds = {};
+  Set<String> _knownRatingKeys = {};
   bool _hasLoadedKnownUsers = false;
   bool _hasLoadedKnownScreenings = false;
   bool _hasLoadedKnownFeedback = false;
+  final Set<String> _initializedRatingCollections = {};
 
   int _notificationIdCounter = 1000;
 
@@ -120,6 +131,11 @@ class AdminActivityNotificationService {
       _knownFeedbackIds = savedFeedback.toSet();
       _hasLoadedKnownFeedback = true;
     }
+
+    final savedRatings = prefs.getStringList(_keyKnownRatingIds);
+    if (savedRatings != null) {
+      _knownRatingKeys = savedRatings.toSet();
+    }
   }
 
   Future<void> _saveKnownIds() async {
@@ -128,6 +144,7 @@ class AdminActivityNotificationService {
     await prefs.setStringList(
         _keyKnownScreeningIds, _knownScreeningIds.toList());
     await prefs.setStringList(_keyKnownFeedbackIds, _knownFeedbackIds.toList());
+    await prefs.setStringList(_keyKnownRatingIds, _knownRatingKeys.toList());
   }
 
   Future<void> setPreferences({
@@ -143,12 +160,29 @@ class AdminActivityNotificationService {
 
   void attachContext(BuildContext context) {}
 
+  String _extractRatingText(Map<String, dynamic> data) {
+    final raw = data['rating'] ??
+        data['bintang'] ??
+        data['stars'] ??
+        data['star'] ??
+        data['starRating'] ??
+        data['nilaiRating'] ??
+        data['nilai'] ??
+        data['skor'];
+    if (raw == null) return '';
+    final str = raw.toString().trim();
+    if (str.isEmpty || str == '0' || str == '0.0') return '';
+    return str.toLowerCase().contains('bintang') ? str : '$str bintang';
+  }
+
   Future<void> _saveNotificationToFirestore({
     required String type,
     required String sourceDocId,
     required String title,
     required String body,
     required int initialTabIndex,
+    String? ratingText,
+    dynamic createdAt,
   }) async {
     try {
       final docId = '${type}_$sourceDocId';
@@ -163,23 +197,28 @@ class AdminActivityNotificationService {
         'sourceDocId': sourceDocId,
         'title': title,
         'body': body,
+        if (ratingText != null && ratingText.isNotEmpty) 'rating': ratingText,
         'initialTabIndex': initialTabIndex,
         'isRead': false,
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': createdAt ?? FieldValue.serverTimestamp(),
       });
     } catch (e) {
       debugPrint('Gagal menyimpan notifikasi ke Firestore: $e');
     }
   }
 
-  Future<void> _notifyBoth({
+  Future<void> _dispatchActivityEvent({
     required String type,
     required String sourceDocId,
     required String title,
     required String body,
     required int initialTabIndex,
+    String? ratingText,
+    dynamic createdAt,
     bool saveToFirestore = true,
   }) async {
+    if (!_notifikasiAktivitasUser) return;
+
     if (saveToFirestore) {
       await _saveNotificationToFirestore(
         type: type,
@@ -187,10 +226,10 @@ class AdminActivityNotificationService {
         title: title,
         body: body,
         initialTabIndex: initialTabIndex,
+        ratingText: ratingText,
+        createdAt: createdAt,
       );
     }
-
-    await _showSystemNotification(title: title, body: body);
 
     if (!_inAppController.isClosed) {
       _inAppController.add(
@@ -200,6 +239,10 @@ class AdminActivityNotificationService {
           initialTabIndex: initialTabIndex,
         ),
       );
+    }
+
+    if (_aktifkanNotifikasi) {
+      await _showSystemNotification(title: title, body: body);
     }
   }
 
@@ -225,8 +268,6 @@ class AdminActivityNotificationService {
         _knownUserIds.add(doc.id);
         hasNew = true;
 
-        if (!_aktifkanNotifikasi || !_notifikasiAktivitasUser) continue;
-
         final data = doc.data() as Map<String, dynamic>? ?? {};
         final role =
         (data['role'] ?? 'pengguna').toString().trim().toLowerCase();
@@ -238,12 +279,13 @@ class AdminActivityNotificationService {
             ? nama
             : (email.contains('@') ? email.split('@').first : 'Pengguna baru');
 
-        await _notifyBoth(
+        await _dispatchActivityEvent(
           type: 'registration',
           sourceDocId: doc.id,
           title: 'Pendaftaran Baru',
           body: '$displayUser baru saja mendaftar di aplikasi Diora.',
           initialTabIndex: 0,
+          createdAt: data['createdAt'],
           saveToFirestore: true,
         );
       }
@@ -271,8 +313,6 @@ class AdminActivityNotificationService {
         _knownScreeningIds.add(doc.id);
         hasNew = true;
 
-        if (!_aktifkanNotifikasi || !_notifikasiAktivitasUser) continue;
-
         final data = doc.data() as Map<String, dynamic>? ?? {};
         final nama = (data['nama'] ??
             data['userName'] ??
@@ -294,12 +334,13 @@ class AdminActivityNotificationService {
 
         final statusText = hasil.isNotEmpty ? ' ($hasil)' : '';
 
-        await _notifyBoth(
+        await _dispatchActivityEvent(
           type: 'screening',
           sourceDocId: doc.id,
           title: 'Skrining Diabetes Baru',
           body: '$displayUser telah menyelesaikan skrining$statusText.',
           initialTabIndex: 0,
+          createdAt: data['createdAt'],
           saveToFirestore: true,
         );
       }
@@ -309,8 +350,6 @@ class AdminActivityNotificationService {
       }
     });
 
-    // Untuk feedback: Firestore `notifications` sudah ditulis langsung oleh KritikDanSaranPage,
-    // sehingga di sini cukup memicu pop-up sistem agar tidak terjadi penulisan ganda.
     _feedbackSub ??= FirebaseFirestore.instance
         .collection('feedback')
         .snapshots()
@@ -329,8 +368,6 @@ class AdminActivityNotificationService {
         _knownFeedbackIds.add(doc.id);
         hasNew = true;
 
-        if (!_aktifkanNotifikasi || !_notifikasiAktivitasUser) continue;
-
         final data = doc.data() as Map<String, dynamic>? ?? {};
         final nama =
         (data['namaUser'] ?? data['nama'] ?? '').toString().trim();
@@ -342,19 +379,29 @@ class AdminActivityNotificationService {
 
         final kategori = (data['kategori'] ?? '').toString().trim();
         final pesan = (data['pesan'] ?? '').toString().trim();
+        final ratingText = _extractRatingText(data);
         final shortPesan =
         pesan.length > 60 ? '${pesan.substring(0, 60)}...' : pesan;
-        final kategoriText = kategori.isNotEmpty ? ' [$kategori]' : '';
 
-        await _notifyBoth(
+        final parts = <String>[
+          if (kategori.isNotEmpty) '[$kategori]',
+          if (ratingText.isNotEmpty) 'Rating: $ratingText',
+        ];
+        final metaText = parts.isNotEmpty ? ' (${parts.join(' · ')})' : '';
+
+        await _dispatchActivityEvent(
           type: 'feedback',
           sourceDocId: doc.id,
-          title: 'Kritik & Saran Baru',
+          title: ratingText.isNotEmpty && pesan.isEmpty
+              ? 'Rating Bintang Baru'
+              : 'Kritik & Saran Baru',
           body: shortPesan.isNotEmpty
-              ? '$displayUser$kategoriText: "$shortPesan"'
-              : '$displayUser mengirimkan kritik dan saran baru.',
+              ? '$displayUser$metaText: "$shortPesan"'
+              : '$displayUser memberikan ${ratingText.isNotEmpty ? ratingText : 'kritik & saran baru'}.',
           initialTabIndex: 1,
-          saveToFirestore: false,
+          ratingText: ratingText,
+          createdAt: data['createdAt'],
+          saveToFirestore: true,
         );
       }
 
@@ -362,6 +409,76 @@ class AdminActivityNotificationService {
         await _saveKnownIds();
       }
     });
+
+    if (_ratingSubs.isEmpty) {
+      for (final colName in _ratingCollections) {
+        final sub = FirebaseFirestore.instance
+            .collection(colName)
+            .snapshots()
+            .listen((snapshot) async {
+          if (!_initializedRatingCollections.contains(colName)) {
+            for (final d in snapshot.docs) {
+              _knownRatingKeys.add('${colName}_${d.id}');
+            }
+            _initializedRatingCollections.add(colName);
+            await _saveKnownIds();
+            return;
+          }
+
+          bool hasNew = false;
+          for (final doc in snapshot.docs) {
+            final key = '${colName}_${doc.id}';
+            if (_knownRatingKeys.contains(key)) continue;
+
+            _knownRatingKeys.add(key);
+            hasNew = true;
+
+            final data = doc.data() as Map<String, dynamic>? ?? {};
+            final nama = (data['namaUser'] ??
+                data['nama'] ??
+                data['userName'] ??
+                data['name'] ??
+                '')
+                .toString()
+                .trim();
+            final email =
+            (data['userEmail'] ?? data['email'] ?? '').toString().trim();
+            final displayUser = nama.isNotEmpty
+                ? nama
+                : (email.contains('@')
+                ? email.split('@').first
+                : 'Pengguna');
+
+            final ratingText = _extractRatingText(data);
+            final pesan = (data['ulasan'] ??
+                data['komentar'] ??
+                data['pesan'] ??
+                data['review'] ??
+                '')
+                .toString()
+                .trim();
+
+            await _dispatchActivityEvent(
+              type: 'rating',
+              sourceDocId: '${colName}_${doc.id}',
+              title: 'Rating Bintang Baru',
+              body: pesan.isNotEmpty
+                  ? '$displayUser (${ratingText.isNotEmpty ? ratingText : 'Rating'}): "$pesan"'
+                  : '$displayUser memberikan ${ratingText.isNotEmpty ? ratingText : 'rating baru'}.',
+              initialTabIndex: 1,
+              ratingText: ratingText,
+              createdAt: data['createdAt'],
+              saveToFirestore: true,
+            );
+          }
+
+          if (hasNew) {
+            await _saveKnownIds();
+          }
+        });
+        _ratingSubs.add(sub);
+      }
+    }
   }
 
   Future<void> _showSystemNotification({
@@ -406,6 +523,10 @@ class AdminActivityNotificationService {
     _usersSub?.cancel();
     _screeningsSub?.cancel();
     _feedbackSub?.cancel();
+    for (final sub in _ratingSubs) {
+      sub.cancel();
+    }
+    _ratingSubs.clear();
     _usersSub = null;
     _screeningsSub = null;
     _feedbackSub = null;
