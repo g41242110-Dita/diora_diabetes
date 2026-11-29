@@ -29,6 +29,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _namaDisplay = '';
   String _emailDisplay = '';
   String? _base64Image;
+  int _completedFields = 0;
+  static const int _totalRequiredFields = 8;
   bool _isLoading = true;
   bool _isUploadingImage = false;
   bool _isDataChanged = false;
@@ -39,6 +41,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _fetchUserData();
+  }
+
+  int _hitungKelengkapan(Map<String, dynamic> data) {
+    int count = 0;
+    final String nik = (data['nik'] ?? '').toString().trim();
+    if (RegExp(r'^\d{16}$').hasMatch(nik)) count++;
+
+    const optionalKeys = [
+      'tglLahir',
+      'gender',
+      'noHp',
+      'alamat',
+      'pekerjaan',
+      'instansi',
+      'alergi',
+    ];
+    for (final key in optionalKeys) {
+      if ((data[key] ?? '').toString().trim().isNotEmpty) {
+        count++;
+      }
+    }
+    return count;
   }
 
   Future<void> _fetchUserData() async {
@@ -64,6 +88,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           if (data.containsKey('photoBase64') && data['photoBase64'] != null) {
             _base64Image = data['photoBase64'];
           }
+          _completedFields = _hitungKelengkapan(data);
+        } else {
+          _completedFields = 0;
         }
       } catch (e) {
         debugPrint("Error memuat data profil: $e");
@@ -179,9 +206,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         color: const Color(0xFFEEF2FF),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.camera_alt, color: Color(0xFF5B4AF4)),
+                      child: const Icon(Icons.camera_alt,
+                          color: Color(0xFF5B4AF4)),
                     ),
-                    title: const Text('Kamera', style: TextStyle(fontWeight: FontWeight.w500)),
+                    title: const Text('Kamera',
+                        style: TextStyle(fontWeight: FontWeight.w500)),
                     onTap: () {
                       Navigator.pop(context);
                       _pickAndUploadImage(ImageSource.camera);
@@ -195,9 +224,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         color: const Color(0xFFEEF2FF),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.photo_library, color: Color(0xFF5B4AF4)),
+                      child: const Icon(Icons.photo_library,
+                          color: Color(0xFF5B4AF4)),
                     ),
-                    title: const Text('Galeri', style: TextStyle(fontWeight: FontWeight.w500)),
+                    title: const Text('Galeri',
+                        style: TextStyle(fontWeight: FontWeight.w500)),
                     onTap: () {
                       Navigator.pop(context);
                       _pickAndUploadImage(ImageSource.gallery);
@@ -223,6 +254,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _handleBackAction() {
     Navigator.pop(context, _isDataChanged);
+  }
+
+  Future<void> _bukaInformasiPribadi() async {
+    final updated = await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const InformasiPribadiPage()),
+    );
+    if (updated == true) {
+      _isDataChanged = true;
+      _fetchUserData();
+    }
   }
 
   @override
@@ -256,7 +298,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 76),
+            const SizedBox(height: 122),
             Expanded(
               child: _buildMenuList(),
             ),
@@ -300,7 +342,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     borderRadius: BorderRadius.circular(50),
                     child: const Padding(
                       padding: EdgeInsets.all(8.0),
-                      child: Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                      child:
+                      Icon(Icons.arrow_back, color: Colors.white, size: 22),
                     ),
                   ),
                 ),
@@ -322,8 +365,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildFloatingCard() {
+    final bool isIncomplete = _completedFields < _totalRequiredFields;
+    final double ratio =
+    (_completedFields / _totalRequiredFields).clamp(0.0, 1.0);
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
@@ -344,12 +391,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               children: [
                 Stack(
                   children: [
-                    _buildAvatar(size: 80),
+                    _buildAvatar(size: 76),
                     Positioned(
                       right: 0,
                       bottom: 0,
                       child: Container(
-                        padding: const EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(5.5),
                         decoration: BoxDecoration(
                           color: const Color(0xFF5B4AF4),
                           shape: BoxShape.circle,
@@ -357,7 +404,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         child: const Icon(
                           Icons.camera_alt,
-                          size: 14,
+                          size: 13,
                           color: Colors.white,
                         ),
                       ),
@@ -366,8 +413,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 if (_isUploadingImage)
                   Container(
-                    width: 80,
-                    height: 80,
+                    width: 76,
+                    height: 76,
                     decoration: const BoxDecoration(
                       shape: BoxShape.circle,
                       color: Colors.black45,
@@ -379,12 +426,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             'Halo, $_namaDisplay 👋',
             style: const TextStyle(
               color: Color(0xFF0F172A),
-              fontSize: 18,
+              fontSize: 17.5,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.2,
             ),
@@ -392,17 +439,121 @@ class _ProfileScreenState extends State<ProfileScreen> {
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             _emailDisplay,
             style: const TextStyle(
-              color: Color(0xFF334155),
-              fontSize: 13.5,
+              color: Color(0xFF475569),
+              fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: _bukaInformasiPribadi,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: isIncomplete
+                    ? const Color(0xFFF8FAFC)
+                    : const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isIncomplete
+                      ? const Color(0xFFE2E8F0)
+                      : const Color(0xFFBBF7D0),
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isIncomplete
+                                ? Icons.account_circle_outlined
+                                : Icons.verified_rounded,
+                            size: 14,
+                            color: isIncomplete
+                                ? const Color(0xFF5B4AF4)
+                                : const Color(0xFF16A34A),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Kelengkapan Profil',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isIncomplete
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFF15803D),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$_completedFields/$_totalRequiredFields',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: isIncomplete
+                                  ? const Color(0xFF5B4AF4)
+                                  : const Color(0xFF16A34A),
+                            ),
+                          ),
+                          if (isIncomplete) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: const Text(
+                                'Lengkapi',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF5B4AF4),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: SizedBox(
+                      height: 4.5,
+                      child: LinearProgressIndicator(
+                        value: ratio,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          isIncomplete
+                              ? const Color(0xFF5B4AF4)
+                              : const Color(0xFF10B981),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -430,7 +581,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               width: size,
               height: size,
               fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) => _buildInitialsAvatar(size),
+              errorBuilder: (context, error, stackTrace) =>
+                  _buildInitialsAvatar(size),
             ),
           ),
         );
@@ -470,8 +622,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildMenuList() {
+    final bool isIncomplete = _completedFields < _totalRequiredFields;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
@@ -480,17 +634,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             iconColor: const Color(0xFF5B4AF4),
             bgColor: const Color(0xFFEEF2FF),
             title: 'Informasi Pribadi',
-            subtitle: 'Ubah data diri & akun',
-            onTap: () async {
-              final updated = await Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const InformasiPribadiPage()),
-              );
-              if (updated == true) {
-                _isDataChanged = true;
-                _fetchUserData();
-              }
-            },
+            subtitle: isIncomplete
+                ? 'Lengkapi NIK & data diri ($_completedFields/$_totalRequiredFields)'
+                : 'Ubah data diri & akun',
+            badgeText: isIncomplete ? 'Lengkapi' : null,
+            onTap: _bukaInformasiPribadi,
           ),
           _buildMenuItem(
             icon: Icons.bookmark_border_rounded,
@@ -501,7 +649,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (context) => const ArtikelTersimpanPage()),
+                MaterialPageRoute(
+                    builder: (context) => const ArtikelTersimpanPage()),
               );
             },
           ),
@@ -527,7 +676,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (context) => const BantuanDukunganPage()),
+                MaterialPageRoute(
+                    builder: (context) => const BantuanDukunganPage()),
               );
             },
           ),
@@ -557,6 +707,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    String? badgeText,
     bool isLogout = false,
   }) {
     return Container(
@@ -578,7 +729,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
               children: [
                 Container(
@@ -594,13 +745,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: isLogout ? const Color(0xFFEF4444) : Colors.black87,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: isLogout
+                                    ? const Color(0xFFEF4444)
+                                    : Colors.black87,
+                              ),
+                            ),
+                          ),
+                          if (badgeText != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                badgeText,
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF5B4AF4),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -617,7 +795,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Icon(
                   Icons.chevron_right_rounded,
                   size: 20,
-                  color: isLogout ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+                  color: isLogout
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFFCBD5E1),
                 ),
               ],
             ),

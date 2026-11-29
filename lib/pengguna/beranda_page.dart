@@ -335,9 +335,9 @@ class _BerandaPageState extends State<BerandaPage>
     final double screenH = media.size.height;
 
     final double hPad = (screenW * 0.05).clamp(16.0, 22.0);
-    final double topPad = statusBar + (screenH * 0.016).clamp(10.0, 18.0);
-    final double waveHeight = topPad + (screenH * 0.215).clamp(162.0, 192.0);
-    final double heroTop = topPad + (screenH * 0.072).clamp(54.0, 68.0);
+    final double topPad = statusBar + (screenH * 0.022).clamp(16.0, 24.0);
+    final double waveHeight = topPad + (screenH * 0.22).clamp(168.0, 198.0);
+    final double heroTop = topPad + (screenH * 0.078).clamp(62.0, 76.0);
     final double afterWaveGap = (screenH * 0.015).clamp(10.0, 16.0);
     final double sectionGap = (screenH * 0.012).clamp(8.0, 12.0);
 
@@ -411,7 +411,7 @@ class _BerandaPageState extends State<BerandaPage>
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // HEADER GELOMBANG DENGAN ILUSTRASI SAMAR + KARTU UTAMA BENING
+            // HEADER GELOMBANG DENGAN ILUSTRASI SAMAR + KARTU UTAMA LIQUID HALUS
             Stack(
               clipBehavior: Clip.none,
               children: [
@@ -423,11 +423,11 @@ class _BerandaPageState extends State<BerandaPage>
                     decoration: const BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
-                          Color(0xFF28004D),
+                          Color(0xFF3B28CC),
                           Color(0xFF5B4AF4),
                           Color(0xFF388BFF),
                         ],
-                        stops: [0.0, 0.54, 1.0],
+                        stops: [0.0, 0.55, 1.0],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
@@ -436,7 +436,7 @@ class _BerandaPageState extends State<BerandaPage>
                       fit: StackFit.expand,
                       children: [
                         Opacity(
-                          opacity: 0.36,
+                          opacity: 0.24,
                           child: Image.asset(
                             'assets/images/bg_header_diora.jpg',
                             fit: BoxFit.cover,
@@ -451,9 +451,9 @@ class _BerandaPageState extends State<BerandaPage>
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               colors: [
-                                const Color(0xFF28004D).withValues(alpha: 0.45),
-                                Colors.transparent,
-                                const Color(0xFF388BFF).withValues(alpha: 0.18),
+                                const Color(0xFF3B28CC).withValues(alpha: 0.24),
+                                Colors.white.withValues(alpha: 0.04),
+                                const Color(0xFF388BFF).withValues(alpha: 0.14),
                               ],
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
@@ -478,7 +478,7 @@ class _BerandaPageState extends State<BerandaPage>
                                           boxShadow: [
                                             BoxShadow(
                                               color: Colors.black
-                                                  .withValues(alpha: 0.16),
+                                                  .withValues(alpha: 0.12),
                                               blurRadius: 10,
                                               offset: const Offset(0, 4),
                                             ),
@@ -500,9 +500,10 @@ class _BerandaPageState extends State<BerandaPage>
                                               _currentBase64Image!
                                                   .isEmpty)
                                               ? const Icon(
-                                              Icons.person_rounded,
-                                              color: Color(0xFF5B4AF4),
-                                              size: 25)
+                                            Icons.person_rounded,
+                                            color: Color(0xFF5B4AF4),
+                                            size: 25,
+                                          )
                                               : null,
                                         ),
                                       ),
@@ -522,8 +523,7 @@ class _BerandaPageState extends State<BerandaPage>
                                                 letterSpacing: -0.2,
                                               ),
                                               maxLines: 1,
-                                              overflow:
-                                              TextOverflow.ellipsis,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                             const SizedBox(height: 2),
                                             const Text(
@@ -533,8 +533,7 @@ class _BerandaPageState extends State<BerandaPage>
                                                 color: Colors.white70,
                                               ),
                                               maxLines: 1,
-                                              overflow:
-                                              TextOverflow.ellipsis,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ],
                                         ),
@@ -548,8 +547,7 @@ class _BerandaPageState extends State<BerandaPage>
                                   color: Colors.white.withValues(alpha: 0.16),
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color:
-                                    Colors.white.withValues(alpha: 0.25),
+                                    color: Colors.white.withValues(alpha: 0.25),
                                   ),
                                 ),
                                 child: IconButton(
@@ -577,7 +575,7 @@ class _BerandaPageState extends State<BerandaPage>
                   ),
                 ),
 
-                // KARTU FITUR UTAMA BENING (HANYA TOMBOL PANAH PUTIH YANG BISA DIKLIK)
+                // KARTU FITUR UTAMA LIQUID HALUS
                 Positioned(
                   top: heroTop,
                   left: hPad,
@@ -585,30 +583,30 @@ class _BerandaPageState extends State<BerandaPage>
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(24),
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.fromLTRB(18, 13, 14, 13),
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             colors: [
-                              Colors.white.withValues(alpha: 0.22),
-                              Colors.white.withValues(alpha: 0.10),
+                              Colors.white.withValues(alpha: 0.24),
+                              Colors.white.withValues(alpha: 0.14),
                             ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
                           borderRadius: BorderRadius.circular(24),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.42),
-                            width: 1.3,
+                            color: Colors.white.withValues(alpha: 0.36),
+                            width: 1.1,
                           ),
                           boxShadow: [
                             BoxShadow(
                               color: const Color(0xFF1E1B4B)
-                                  .withValues(alpha: 0.14),
-                              blurRadius: 20,
-                              offset: const Offset(0, 8),
+                                  .withValues(alpha: 0.10),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
                             ),
                           ],
                         ),
@@ -625,11 +623,11 @@ class _BerandaPageState extends State<BerandaPage>
                                         horizontal: 10, vertical: 3),
                                     decoration: BoxDecoration(
                                       color:
-                                      Colors.white.withValues(alpha: 0.22),
+                                      Colors.white.withValues(alpha: 0.20),
                                       borderRadius: BorderRadius.circular(99),
                                       border: Border.all(
                                         color: Colors.white
-                                            .withValues(alpha: 0.25),
+                                            .withValues(alpha: 0.24),
                                         width: 0.8,
                                       ),
                                     ),
@@ -681,7 +679,7 @@ class _BerandaPageState extends State<BerandaPage>
                                   boxShadow: [
                                     BoxShadow(
                                       color:
-                                      Colors.black.withValues(alpha: 0.16),
+                                      Colors.black.withValues(alpha: 0.14),
                                       blurRadius: 12,
                                       offset: const Offset(0, 4),
                                     ),
@@ -927,7 +925,7 @@ class _BerandaPageState extends State<BerandaPage>
 
             const SizedBox(height: 7),
 
-            // ARTIKEL TERBARU: DIBERI JEDA ANTAR-KARTU YANG PAS (TIDAK TERLALU DEKAT)
+            // ARTIKEL TERBARU
             Expanded(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(hPad - 8, 0, hPad - 8, 12),
@@ -992,7 +990,6 @@ class _BerandaPageState extends State<BerandaPage>
                                 );
                               },
                               child: Container(
-                                // Jeda horizontal: 8 di kiri & 8 di kanan = 16px jarak antar kartu saat digeser
                                 margin: const EdgeInsets.fromLTRB(8, 0, 8, 2),
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: 0.98),

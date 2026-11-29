@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
@@ -22,21 +23,15 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
   final ImagePicker _picker = ImagePicker();
 
   final TextEditingController _namaController = TextEditingController();
-  final TextEditingController _tglLahirController =
-  TextEditingController(text: '12 Maret 2003');
-  final TextEditingController _genderController =
-  TextEditingController(text: 'Perempuan');
-  final TextEditingController _noHpController =
-  TextEditingController(text: '0812 3456 7850');
+  final TextEditingController _nikController = TextEditingController();
+  final TextEditingController _tglLahirController = TextEditingController();
+  final TextEditingController _genderController = TextEditingController();
+  final TextEditingController _noHpController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
-  final TextEditingController _alamatController =
-  TextEditingController(text: 'Jl. Mastrip 84');
-  final TextEditingController _pekerjaanController =
-  TextEditingController(text: 'Mahasiswa');
-  final TextEditingController _instansiController =
-  TextEditingController(text: 'Jl. Mastrip 84');
-  final TextEditingController _alergiController =
-  TextEditingController(text: 'Tidak Ada');
+  final TextEditingController _alamatController = TextEditingController();
+  final TextEditingController _pekerjaanController = TextEditingController();
+  final TextEditingController _instansiController = TextEditingController();
+  final TextEditingController _alergiController = TextEditingController();
 
   @override
   void initState() {
@@ -47,6 +42,7 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
   @override
   void dispose() {
     _namaController.dispose();
+    _nikController.dispose();
     _tglLahirController.dispose();
     _genderController.dispose();
     _noHpController.dispose();
@@ -180,6 +176,9 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
           if (data.containsKey('nama')) {
             _namaController.text = data['nama'] ?? '';
           }
+          if (data.containsKey('nik')) {
+            _nikController.text = data['nik'] ?? '';
+          }
           if (data.containsKey('tglLahir')) {
             _tglLahirController.text = data['tglLahir'] ?? '';
           }
@@ -217,9 +216,34 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
     }
   }
 
+  int _countCompletedFields() {
+    int count = 0;
+    if (_namaController.text.trim().isNotEmpty) count++;
+    if (RegExp(r'^\d{16}$').hasMatch(_nikController.text.trim())) count++;
+    if (_tglLahirController.text.trim().isNotEmpty) count++;
+    if (_genderController.text.trim().isNotEmpty) count++;
+    if (_noHpController.text.trim().isNotEmpty) count++;
+    if (_alamatController.text.trim().isNotEmpty) count++;
+    if (_pekerjaanController.text.trim().isNotEmpty) count++;
+    if (_instansiController.text.trim().isNotEmpty) count++;
+    if (_alergiController.text.trim().isNotEmpty) count++;
+    return count;
+  }
+
   Future<void> _simpanPerubahan() async {
     final User? user = FirebaseAuth.instance.currentUser;
     if (user == null) {
+      return;
+    }
+
+    final String nikTrimmed = _nikController.text.trim();
+    if (nikTrimmed.isNotEmpty && !RegExp(r'^\d{16}$').hasMatch(nikTrimmed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('NIK harus terdiri dari 16 digit angka.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
       return;
     }
 
@@ -231,6 +255,7 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
     try {
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
         'nama': _namaController.text.trim(),
+        'nik': nikTrimmed,
         'tglLahir': _tglLahirController.text.trim(),
         'gender': _genderController.text.trim(),
         'noHp': _noHpController.text.trim(),
@@ -269,6 +294,9 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
   @override
   Widget build(BuildContext context) {
     final double topPadding = MediaQuery.of(context).padding.top + 16;
+    final int completed = _countCompletedFields();
+    const int total = 9;
+    final bool isComplete = completed == total;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -381,7 +409,51 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
               child: Column(
                 children: [
-                  // KARTU PROFIL AVATAR
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: isComplete
+                          ? const Color(0xFFF0FDF4)
+                          : const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isComplete
+                            ? const Color(0xFFBBF7D0)
+                            : const Color(0xFFFDE68A),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isComplete
+                              ? Icons.verified_rounded
+                              : Icons.info_outline_rounded,
+                          size: 20,
+                          color: isComplete
+                              ? const Color(0xFF16A34A)
+                              : const Color(0xFFD97706),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            isComplete
+                                ? 'Data profil dan NIK Anda sudah lengkap ($completed/$total).'
+                                : 'Lengkapi data yang masih kosong (termasuk NIK, pekerjaan, dan alamat) ($completed/$total terisi).',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isComplete
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -474,54 +546,82 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
                   _buildSectionCard(
                     title: 'Data Diri',
                     items: [
                       _DataRowItem(
-                          icon: Icons.person_outline_rounded,
-                          label: 'Nama Lengkap',
-                          controller: _namaController),
+                        icon: Icons.person_outline_rounded,
+                        label: 'Nama Lengkap',
+                        hint: 'Isi nama lengkap',
+                        controller: _namaController,
+                      ),
                       _DataRowItem(
-                          icon: Icons.cake_outlined,
-                          label: 'Tanggal Lahir',
-                          controller: _tglLahirController),
+                        icon: Icons.badge_outlined,
+                        label: 'NIK',
+                        hint: '16 digit NIK',
+                        controller: _nikController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 16,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        isNik: true,
+                      ),
                       _DataRowItem(
-                          icon: Icons.wc_outlined,
-                          label: 'Jenis Kelamin',
-                          controller: _genderController),
+                        icon: Icons.cake_outlined,
+                        label: 'Tanggal Lahir',
+                        hint: 'Isi tanggal lahir',
+                        controller: _tglLahirController,
+                      ),
                       _DataRowItem(
-                          icon: Icons.phone_outlined,
-                          label: 'No. HP',
-                          controller: _noHpController),
+                        icon: Icons.wc_outlined,
+                        label: 'Jenis Kelamin',
+                        hint: 'Laki-laki / Perempuan',
+                        controller: _genderController,
+                      ),
                       _DataRowItem(
-                          icon: Icons.email_outlined,
-                          label: 'Email',
-                          controller: _emailController,
-                          readOnly: true),
+                        icon: Icons.phone_outlined,
+                        label: 'No. HP',
+                        hint: 'Isi nomor HP',
+                        controller: _noHpController,
+                        keyboardType: TextInputType.phone,
+                      ),
                       _DataRowItem(
-                          icon: Icons.location_on_outlined,
-                          label: 'Alamat',
-                          controller: _alamatController),
+                        icon: Icons.email_outlined,
+                        label: 'Email',
+                        controller: _emailController,
+                        readOnly: true,
+                      ),
+                      _DataRowItem(
+                        icon: Icons.location_on_outlined,
+                        label: 'Alamat',
+                        hint: 'Isi alamat lengkap',
+                        controller: _alamatController,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 14),
-
                   _buildSectionCard(
                     title: 'Informasi Profesi',
                     items: [
                       _DataRowItem(
-                          icon: Icons.work_outline_rounded,
-                          label: 'Pekerjaan',
-                          controller: _pekerjaanController),
+                        icon: Icons.work_outline_rounded,
+                        label: 'Pekerjaan',
+                        hint: 'Isi pekerjaan',
+                        controller: _pekerjaanController,
+                      ),
                       _DataRowItem(
-                          icon: Icons.business_outlined,
-                          label: 'Instansi',
-                          controller: _instansiController),
+                        icon: Icons.business_outlined,
+                        label: 'Instansi',
+                        hint: 'Isi instansi / tempat kerja',
+                        controller: _instansiController,
+                      ),
                       _DataRowItem(
-                          icon: Icons.medical_information_outlined,
-                          label: 'Riwayat Alergi',
-                          controller: _alergiController),
+                        icon: Icons.medical_information_outlined,
+                        label: 'Riwayat Alergi',
+                        hint: 'Isi riwayat alergi',
+                        controller: _alergiController,
+                      ),
                     ],
                   ),
                 ],
@@ -637,6 +737,11 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
             const Divider(height: 1, color: Color(0xFFF1F5F9)),
             itemBuilder: (context, index) {
               final item = items[index];
+              final String val = item.controller.text.trim();
+              final bool isMissing = !item.readOnly &&
+                  (val.isEmpty ||
+                      (item.isNik && !RegExp(r'^\d{16}$').hasMatch(val)));
+
               return Padding(
                 padding:
                 const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -645,32 +750,57 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
                     Container(
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEEF2FF),
+                        color: isMissing
+                            ? const Color(0xFFFEF2F2)
+                            : const Color(0xFFEEF2FF),
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: Icon(
                         item.icon,
                         size: 18,
-                        color: const Color(0xFF5B4AF4),
+                        color: isMissing
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFF5B4AF4),
                       ),
                     ),
                     const SizedBox(width: 12),
                     SizedBox(
-                      width: 110,
-                      child: Text(
-                        item.label,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF64748B),
-                        ),
+                      width: 102,
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              item.label,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                          if (isMissing) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFEF4444),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                     Expanded(
                       child: TextField(
                         controller: item.controller,
                         readOnly: item.readOnly,
+                        keyboardType: item.keyboardType,
+                        maxLength: item.maxLength,
+                        inputFormatters: item.inputFormatters,
                         textAlign: TextAlign.right,
+                        onChanged: (_) => setState(() {}),
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -678,10 +808,17 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
                               ? const Color(0xFF94A3B8)
                               : const Color(0xFF0F172A),
                         ),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
+                          counterText: '',
                           isDense: true,
                           contentPadding: EdgeInsets.zero,
                           border: InputBorder.none,
+                          hintText: item.hint,
+                          hintStyle: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFFEF4444),
+                          ),
                         ),
                       ),
                     ),
@@ -699,14 +836,24 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
 class _DataRowItem {
   final IconData icon;
   final String label;
+  final String? hint;
   final TextEditingController controller;
   final bool readOnly;
+  final TextInputType keyboardType;
+  final int? maxLength;
+  final List<TextInputFormatter>? inputFormatters;
+  final bool isNik;
 
   _DataRowItem({
     required this.icon,
     required this.label,
+    this.hint,
     required this.controller,
     this.readOnly = false,
+    this.keyboardType = TextInputType.text,
+    this.maxLength,
+    this.inputFormatters,
+    this.isNik = false,
   });
 }
 
