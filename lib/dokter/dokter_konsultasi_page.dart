@@ -8,6 +8,14 @@ import '../widgets/universal_avatar_helper.dart';
 
 typedef KonsulDocMap = Map<String, dynamic>;
 
+KonsulDocMap _asKonsulMap(Object? raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) {
+    return raw.map((k, v) => MapEntry(k.toString(), v));
+  }
+  return <String, dynamic>{};
+}
+
 class DokterKonsultasiPage extends StatefulWidget {
   final String doctorId;
   final VoidCallback? onBackToHome;
@@ -121,7 +129,6 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
 
       DateTime endDateTime = DateTime(now.year, now.month, now.day, endH, endM);
 
-      // Penanganan shift malam lintas tengah malam (misal 23.00 - 07.00)
       if (shiftJamMulai >= 18 && (startH < shiftJamMulai || endH < startH)) {
         endDateTime = endDateTime.add(const Duration(days: 1));
       } else if (endH < startH) {
@@ -230,7 +237,7 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
 
         if (userSnap.hasData && targetNama.isNotEmpty) {
           for (final doc in userSnap.data!.docs) {
-            final map = doc.data() as KonsulDocMap? ?? {};
+            final KonsulDocMap map = _asKonsulMap(doc.data());
             final String dbNama =
             (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
                 .toString()
@@ -273,7 +280,9 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
               date.day == _selectedDate.day;
 
           final String hariKey = _namaHari(date.weekday);
-          final shiftDay = jadwalShift[hariKey] as KonsulDocMap?;
+          final Object? rawDay = jadwalShift[hariKey];
+          final KonsulDocMap? shiftDay =
+          rawDay is Map ? _asKonsulMap(rawDay) : null;
           final bool hasActiveShift =
               shiftDay != null && (shiftDay['isActive'] == true);
 
@@ -318,6 +327,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                 children: [
                   Text(
                     index == 0 ? 'Hari Ini' : _singkatanHari(date.weekday),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -395,42 +406,51 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.schedule_rounded,
+                          color: Colors.white, size: 20),
                     ),
-                    child: const Icon(Icons.schedule_rounded,
-                        color: Colors.white, size: 20),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$hariLabel, $tanggalLengkap',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFC7D2FE),
-                        ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$hariLabel, $tanggalLengkap',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFC7D2FE),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            namaShift,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        namaShift,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding:
                 const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -535,6 +555,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
             const SizedBox(height: 2),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w600,
@@ -557,39 +579,70 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
-        children: filters.map((item) {
+        children: List.generate(filters.length, (index) {
+          final item = filters[index];
           final String label = item['label'] as String;
           final int count = item['count'] as int;
           final bool isSelected = _filterStatus == label;
 
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text('$label ($count)'),
-              selected: isSelected,
-              onSelected: (_) {
-                setState(() {
-                  _filterStatus = label;
-                });
-              },
-              selectedColor: const Color(0xFF4F46E5),
-              backgroundColor: Colors.white,
-              labelStyle: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: isSelected ? Colors.white : const Color(0xFF475569),
+          return Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(
+                right: index < filters.length - 1 ? 8 : 0,
               ),
-              shape: RoundedRectangleBorder(
+              child: InkWell(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(
-                  color: isSelected
-                      ? const Color(0xFF4F46E5)
-                      : const Color(0xFFE2E8F0),
+                onTap: () {
+                  setState(() {
+                    _filterStatus = label;
+                  });
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: isSelected ? const Color(0xFF4F46E5) : Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isSelected
+                          ? const Color(0xFF4F46E5)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (isSelected) ...[
+                        const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Flexible(
+                        child: Text(
+                          '$label ($count)',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: isSelected
+                                ? Colors.white
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           );
-        }).toList(),
+        }),
       ),
     );
   }
@@ -607,7 +660,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
     final String cleanJam = jamSlot.replaceAll(' ', '');
     final String docId = widget.doctorId.trim();
 
-    final String primaryRoomId = '${cleanPasien}_${docId}_${tanggalIso}_$cleanJam';
+    final String primaryRoomId =
+        '${cleanPasien}_${docId}_${tanggalIso}_$cleanJam';
     final String legacyRoomId = '${cleanPasien}_${docId}_$cleanJam';
 
     bool isEnded = pasienData['isEnded'] == true;
@@ -623,7 +677,7 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
               id.contains(cleanJam));
       if (isMatch) {
         matchedRoomId = id;
-        final roomMap = roomDoc.data() as KonsulDocMap? ?? {};
+        final KonsulDocMap roomMap = _asKonsulMap(roomDoc.data());
         if (roomMap['isEnded'] == true) {
           isEnded = true;
         }
@@ -949,6 +1003,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
         ),
         title: const Text(
           'Jadwal & Antrean Konsultasi',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontWeight: FontWeight.w900,
             fontSize: 16.5,
@@ -987,12 +1043,14 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
             return const Center(child: Text('Data dokter tidak ditemukan.'));
           }
 
-          final doctorData =
-              doctorSnapshot.data!.data() as KonsulDocMap? ?? {};
+          final KonsulDocMap doctorData =
+          _asKonsulMap(doctorSnapshot.data!.data());
           final KonsulDocMap jadwalShift =
-              (doctorData['jadwal_shift'] as KonsulDocMap?) ?? {};
+          _asKonsulMap(doctorData['jadwal_shift']);
 
-          final shiftHariIni = jadwalShift[hariDipilih] as KonsulDocMap?;
+          final Object? rawShiftHariIni = jadwalShift[hariDipilih];
+          final KonsulDocMap? shiftHariIni =
+          rawShiftHariIni is Map ? _asKonsulMap(rawShiftHariIni) : null;
           final bool adaJadwalHariIni = shiftHariIni != null;
           final bool isShiftAktif =
               adaJadwalHariIni && (shiftHariIni['isActive'] == true);
@@ -1028,7 +1086,8 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                       }
 
                       final String namaShift =
-                          shiftHariIni['namaShift'] ?? 'Shift Praktik';
+                      (shiftHariIni['namaShift'] ?? 'Shift Praktik')
+                          .toString();
                       final int jamMulai =
                           (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
                       final int jamSelesai =
@@ -1038,7 +1097,7 @@ class _DokterKonsultasiPageState extends State<DokterKonsultasiPage> {
                       final Map<String, KonsulDocMap> bookedMap = {};
 
                       for (final doc in bookingDocs) {
-                        final data = doc.data() as KonsulDocMap;
+                        final KonsulDocMap data = _asKonsulMap(doc.data());
                         final String slotWaktu =
                             data['booking_time']?.toString() ?? '';
                         if (slotWaktu.isNotEmpty) {
