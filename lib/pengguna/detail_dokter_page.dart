@@ -1,9 +1,8 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'doctor_model.dart';
 import 'booking_dokter_page.dart';
+import '../widgets/universal_avatar_helper.dart';
 
 class DetailDokterPage extends StatefulWidget {
   final Doctor doctor;
@@ -20,53 +19,43 @@ class DetailDokterPage extends StatefulWidget {
 }
 
 class _DetailDokterPageState extends State<DetailDokterPage> {
-  Uint8List? _decodePhotoBytes(dynamic rawBase64) {
-    if (rawBase64 == null) return null;
-    final str = rawBase64.toString().trim();
-    if (str.isEmpty) return null;
-    try {
-      final cleaned = str.contains(',') ? str.split(',').last : str;
-      return base64Decode(cleaned);
-    } catch (_) {
-      return null;
+  String? _readTrimmed(Map<String, dynamic> data, List<String> keys) {
+    final normalized = {
+      for (final e in data.entries) e.key.trim(): e.value,
+    };
+    for (final k in keys) {
+      final val = normalized[k.trim()];
+      if (val != null) {
+        final str = val.toString().trim();
+        if (str.isNotEmpty) return str;
+      }
     }
+    return null;
   }
 
-  /// Cek apakah shift dokter sedang aktif jam sekarang
   bool _isShiftAktif(Doctor doc) {
-    if (doc.jamMulai == 0 && doc.jamSelesai == 0) return false;
+    if (!doc.isShiftActiveToday ||
+        (doc.jamMulai == 0 && doc.jamSelesai == 0)) {
+      return false;
+    }
 
     final currentHour = DateTime.now().hour;
 
-    // Shift Malam Lintas Hari (23.00 - 07.00)
     if (doc.jamMulai > doc.jamSelesai) {
       return (currentHour >= doc.jamMulai || currentHour < doc.jamSelesai);
     }
-    // Shift Normal Hari yang Sama (07.00 - 15.00 atau 15.00 - 23.00)
     return (currentHour >= doc.jamMulai && currentHour < doc.jamSelesai);
   }
 
-  /// Cek apakah dokter bertugas dan bisa dibooking
   bool _canDoctorBeBooked(Doctor doc) {
+    if (!doc.isShiftActiveToday) return false;
     if (doc.jamMulai == 0 && doc.jamSelesai == 0) return false;
-
-    final currentHour = DateTime.now().hour;
-
-    if (_isShiftAktif(doc)) return true;
-
-    if (doc.jamMulai == 23 && doc.jamSelesai == 7) {
-      return (currentHour >= 15 || currentHour < 7);
-    }
-
-    if (doc.jamMulai == 7 && doc.jamSelesai == 15) {
-      return true;
-    }
-
     return true;
   }
 
   String _getShiftLabelText(Doctor doc) {
-    if (doc.jamMulai == 0 && doc.jamSelesai == 0) {
+    if (!doc.isShiftActiveToday ||
+        (doc.jamMulai == 0 && doc.jamSelesai == 0)) {
       return 'Dokter Sedang Libur Hari Ini';
     }
 
@@ -75,10 +64,10 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
 
     if (_isShiftAktif(doc)) {
       return 'Shift Aktif ($startStr.00 - $endStr.00 WIB)';
-    } else if (doc.jamMulai == 23) {
+    } else if (doc.jamMulai == 23 || doc.jamMulai >= 18) {
       return 'Shift Malam Nanti ($startStr.00 - $endStr.00 WIB)';
     } else if (doc.jamMulai == 7) {
-      return 'Shift Besok Pagi ($startStr.00 - $endStr.00 WIB)';
+      return 'Shift Pagi ($startStr.00 - $endStr.00 WIB)';
     } else {
       return 'Shift Hari Ini ($startStr.00 - $endStr.00 WIB)';
     }
@@ -100,65 +89,31 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
             ? (snapshot.data!.data() as Map<String, dynamic>? ?? {})
             : <String, dynamic>{};
 
-        final String nama =
-        (liveData['nama'] ?? baseDoctor.nama).toString().trim();
-        final String spesialis =
-        (liveData['spesialis'] ?? baseDoctor.spesialis).toString().trim();
-        final String rating =
-        (liveData['rating'] ?? baseDoctor.rating).toString().trim();
-        final String ulasan =
-        (liveData['ulasan'] ?? baseDoctor.ulasan).toString().trim();
-        final String deskripsiText = (liveData['deskripsi'] ??
-            liveData['tentangDokter'] ??
-            baseDoctor.deskripsi ??
-            '')
-            .toString()
-            .trim();
+        final Doctor effectiveDoctor = liveData.isNotEmpty
+            ? Doctor.fromFirestore(liveData, baseDoctor.id)
+            : baseDoctor;
+
+        final String deskripsiText = _readTrimmed(
+          liveData,
+          ['deskripsi', 'tentangDokter'],
+        ) ??
+            effectiveDoctor.deskripsi;
         final String almamater =
-        (liveData['almamater'] ?? liveData['pendidikan'] ?? '')
-            .toString()
-            .trim();
+            _readTrimmed(liveData, ['almamater', 'pendidikan']) ?? '';
         final String pengalaman =
-        (liveData['pengalaman'] ?? liveData['pengalamanTahun'] ?? '')
-            .toString()
-            .trim();
+            _readTrimmed(liveData, ['pengalaman', 'pengalamanTahun']) ?? '';
         final String klinikUtama =
-        (liveData['klinikUtama'] ?? '').toString().trim();
-        final String sip = (liveData['sip'] ?? '').toString().trim();
-        final String str = (liveData['str'] ?? '').toString().trim();
-        final bool isOnline = liveData['isOnline'] is bool
-            ? liveData['isOnline'] as bool
-            : baseDoctor.isOnline;
+            _readTrimmed(liveData, ['klinikUtama']) ?? '';
+        final String sip = _readTrimmed(liveData, ['sip']) ?? '';
+        final String str = _readTrimmed(liveData, ['str']) ?? '';
 
-        final Uint8List? photoBytes = _decodePhotoBytes(liveData['photoBase64']);
-        final String? photoUrl =
-        (liveData['photoUrl'] != null && liveData['photoUrl'].toString().trim().isNotEmpty)
-            ? liveData['photoUrl'].toString().trim()
-            : null;
-
-        final Doctor effectiveDoctor = Doctor(
-          id: baseDoctor.id,
-          nama: nama.isNotEmpty ? nama : baseDoctor.nama,
-          spesialis: spesialis.isNotEmpty ? spesialis : baseDoctor.spesialis,
-          jamMulai: baseDoctor.jamMulai,
-          jamSelesai: baseDoctor.jamSelesai,
-          isOnline: isOnline,
-          isBusyInChat: baseDoctor.isBusyInChat,
-          rating: rating.isNotEmpty ? rating : baseDoctor.rating,
-          ulasan: ulasan.isNotEmpty ? ulasan : baseDoctor.ulasan,
-          deskripsi: deskripsiText,
-        );
+        final String? rawPhoto = liveData.isNotEmpty
+            ? extractRawPhotoData(liveData)
+            : baseDoctor.fotoUrl;
 
         final bool isAktif = _isShiftAktif(effectiveDoctor);
         final bool canBook = _canDoctorBeBooked(effectiveDoctor);
         final String shiftText = _getShiftLabelText(effectiveDoctor);
-
-        ImageProvider? avatarProvider;
-        if (photoBytes != null) {
-          avatarProvider = MemoryImage(photoBytes);
-        } else if (photoUrl != null) {
-          avatarProvider = NetworkImage(photoUrl);
-        }
 
         return Scaffold(
           backgroundColor: const Color(0xFFF8FAFC),
@@ -167,11 +122,9 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // STACK HEADER LIQUID + FLOATING CARD PROFIL DOKTER
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // BACKGROUND LIQUID WAVE
                     ClipPath(
                       clipper: _DetailLiquidClipper(),
                       child: Container(
@@ -225,8 +178,6 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                         ),
                       ),
                     ),
-
-                    // FLOATING PROFILE CARD
                     Padding(
                       padding:
                       EdgeInsets.fromLTRB(16, topPadding + 52, 16, 0),
@@ -258,21 +209,17 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                                         gradient: LinearGradient(
                                           colors: [
                                             Color(0xFF6679F4),
-                                            Color(0xFF8DA0FF)
+                                            Color(0xFF8DA0FF),
                                           ],
                                         ),
                                       ),
-                                      child: CircleAvatar(
+                                      child: buildUniversalCircleAvatar(
+                                        rawPhoto: rawPhoto,
+                                        fallbackLabel: effectiveDoctor.nama,
                                         radius: 26,
-                                        backgroundColor: const Color(0xFFEEF2FF),
-                                        backgroundImage: avatarProvider,
-                                        child: avatarProvider == null
-                                            ? const Icon(
-                                          Icons.person_rounded,
-                                          size: 30,
-                                          color: Color(0xFF4F46E5),
-                                        )
-                                            : null,
+                                        backgroundColor:
+                                        const Color(0xFFEEF2FF),
+                                        accentColor: const Color(0xFF4F46E5),
                                       ),
                                     ),
                                     Positioned(
@@ -282,7 +229,7 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                                         width: 12,
                                         height: 12,
                                         decoration: BoxDecoration(
-                                          color: effectiveDoctor.isOnline
+                                          color: canBook
                                               ? const Color(0xFF22C55E)
                                               : const Color(0xFF94A3B8),
                                           shape: BoxShape.circle,
@@ -400,10 +347,7 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 14),
-
-                // KARTU JADWAL SHIFT DOKTER
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Container(
@@ -506,10 +450,7 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 12),
-
-                // KARTU TENTANG DOKTER & INFORMASI PROFIL
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Container(
@@ -575,14 +516,12 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                           const Divider(height: 1, color: Color(0xFFF1F5F9)),
                           const SizedBox(height: 10),
                           if (almamater.isNotEmpty)
-                            _buildDetailMetaRow(
-                                'Almamater', almamater),
+                            _buildDetailMetaRow('Almamater', almamater),
                           if (pengalaman.isNotEmpty)
                             _buildDetailMetaRow(
                                 'Pengalaman', '$pengalaman Tahun'),
                           if (klinikUtama.isNotEmpty)
-                            _buildDetailMetaRow(
-                                'Fasyankes Utama', klinikUtama),
+                            _buildDetailMetaRow('Fasyankes Utama', klinikUtama),
                           if (sip.isNotEmpty)
                             _buildDetailMetaRow('No. SIP', sip),
                           if (str.isNotEmpty)
@@ -592,10 +531,7 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 12),
-
-                // KARTU ALUR KONSULTASI
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Container(
@@ -663,13 +599,10 @@ class _DetailDokterPageState extends State<DetailDokterPage> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 24),
               ],
             ),
           ),
-
-          // TOMBOL AKSI KONSULTASI DI BAGIAN BAWAH
           bottomNavigationBar: Container(
             padding: EdgeInsets.fromLTRB(
                 16, 10, 16, MediaQuery.of(context).padding.bottom + 12),
