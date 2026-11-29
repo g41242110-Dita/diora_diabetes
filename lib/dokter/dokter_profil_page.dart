@@ -24,6 +24,30 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
           ? widget.doctorId!.trim()
           : '1';
 
+  bool _isBookingForCurrentDoctor(
+      Map<String, dynamic> data,
+      String currentDoctorId,
+      String currentDoctorName,
+      ) {
+    final String docId = currentDoctorId.trim();
+    final String docName = currentDoctorName.trim().toLowerCase();
+
+    final String fieldDocId =
+    (data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
+    if (docId.isNotEmpty && fieldDocId == docId) return true;
+
+    final String fieldDocName = (data['doctorName'] ??
+        data['dokterNama'] ??
+        data['doctor_name'] ??
+        '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (docName.isNotEmpty && fieldDocName == docName) return true;
+
+    return false;
+  }
+
   Uint8List? _decodePhotoBase64(dynamic rawBase64) {
     if (rawBase64 == null) return null;
     final str = rawBase64.toString().trim();
@@ -425,8 +449,6 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
                 ? (data['rating'] ?? '0.0').toString()
                 : '0.0';
             final String ulasan = jumlahUlasan.toString();
-            final String skriningCount =
-            (data['totalSkrining'] ?? '0').toString();
             final String sip = (data['sip'] ?? '-').toString();
             final String str = (data['str'] ?? '-').toString();
             final String klinikUtama =
@@ -647,10 +669,33 @@ class _DokterProfilPageState extends State<DokterProfilPage> {
                                         width: 1,
                                         height: 28,
                                         color: const Color(0xFFE2E8F0)),
-                                    _buildStatColumn(
-                                      skriningCount,
-                                      'Skrining',
-                                      const Color(0xFF10B981),
+                                    StreamBuilder<QuerySnapshot>(
+                                      stream: FirebaseFirestore.instance
+                                          .collection('consultation_bookings')
+                                          .snapshots(),
+                                      builder: (context, bookingSnap) {
+                                        int totalBookingDokter = 0;
+                                        if (bookingSnap.hasData) {
+                                          for (final doc
+                                          in bookingSnap.data!.docs) {
+                                            final bMap = doc.data()
+                                            as Map<String, dynamic>? ??
+                                                {};
+                                            if (_isBookingForCurrentDoctor(
+                                              bMap,
+                                              _activeDoctorId,
+                                              nama,
+                                            )) {
+                                              totalBookingDokter++;
+                                            }
+                                          }
+                                        }
+                                        return _buildStatColumn(
+                                          '$totalBookingDokter',
+                                          'Skrining',
+                                          const Color(0xFF10B981),
+                                        );
+                                      },
                                     ),
                                   ],
                                 ),
