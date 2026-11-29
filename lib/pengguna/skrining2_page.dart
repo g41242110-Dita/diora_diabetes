@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../services/diabetes_decision_tree.dart';
 import 'hasil_skrining_page.dart';
 
@@ -21,25 +22,25 @@ class Skrining2Page extends StatefulWidget {
 
 class _Skrining2PageState extends State<Skrining2Page> {
   // 14 Variabel Pertanyaan Skrining
-  bool? seringHausBerlebihan;       // 1. Polidipsia
-  bool? seringBAKMalamHari;         // 2. Poliuria
-  bool? cepatLapar;                 // 3. Polifagia
-  bool? penurunanBeratBadan;        // 4. Penurunan berat badan drastis
-  bool? lemasKurangBerenergi;       // 5. Lemas / kurang berenergi
-  bool? penglihatanKabur;           // 6. Penglihatan kabur
-  bool? lukaSulitSembuh;            // 7. Luka lama sembuhnya
-  bool? kesemutanNyeri;             // 8. Kesemutan / nyeri tangan/kaki
-  bool? infeksiBerulang;            // 9. Infeksi berulang
-  bool? riwayatKeluarga;            // 10. Keluarga kandung diabetes
-  bool? riwayatHipertensi;          // 11. Riwayat tekanan darah tinggi
-  bool? jarangAktivitasFisik;       // 12. Gaya hidup sedenter / jarang olahraga
-  bool? usiaDiatas40;               // 13. Usia di atas 40 tahun
-  bool? kolesterolTinggiObesitas;   // 14. Kolesterol tinggi atau obesitas
+  bool? seringHausBerlebihan; // 1. Polidipsia
+  bool? seringBAKMalamHari; // 2. Poliuria
+  bool? cepatLapar; // 3. Polifagia
+  bool? penurunanBeratBadan; // 4. Penurunan berat badan drastis
+  bool? lemasKurangBerenergi; // 5. Lemas / kurang berenergi
+  bool? penglihatanKabur; // 6. Penglihatan kabur
+  bool? lukaSulitSembuh; // 7. Luka lama sembuhnya
+  bool? kesemutanNyeri; // 8. Kesemutan / nyeri tangan/kaki
+  bool? infeksiBerulang; // 9. Infeksi berulang
+  bool? riwayatKeluarga; // 10. Keluarga kandung diabetes
+  bool? riwayatHipertensi; // 11. Riwayat tekanan darah tinggi
+  bool? jarangAktivitasFisik; // 12. Gaya hidup sedenter / jarang olahraga
+  bool? usiaDiatas40; // 13. Usia di atas 40 tahun
+  bool? kolesterolTinggiObesitas; // 14. Kolesterol tinggi atau obesitas
 
   bool _isLoading = false;
   bool _showError = false;
 
-  void _prosesSkriningAI() async {
+  Future<void> _prosesSkriningAI() async {
     // Validasi apakah 14 pertanyaan sudah dijawab semua
     if (seringHausBerlebihan == null ||
         seringBAKMalamHari == null ||
@@ -69,27 +70,39 @@ class _Skrining2PageState extends State<Skrining2Page> {
     int umurInt = int.tryParse(widget.umur) ?? 30;
     bool isMale = widget.jenisKelamin == 'Laki-laki';
 
-    // Panggil fungsi prediksi decision tree (pastikan parameter di service disesuaikan jika perlu)
-    String hasilPrediksi = DiabetesDecisionTree.predictDiabetes(
+    final hasilTree = await DiabetesDecisionTree.predictFromJson(
       umur: umurInt,
       isMale: isMale,
       seringBAK: seringBAKMalamHari!,
       seringHaus: seringHausBerlebihan!,
+      turunBeratBadan: penurunanBeratBadan!,
       seringLemas: lemasKurangBerenergi!,
-      rambutRontok: false, // Diganti/disesuaikan dengan model logika decision tree Anda
-      lukaSulitSembuh: lukaSulitSembuh!,
+      seringLapar: cepatLapar!,
+      infeksiJamur: infeksiBerulang!,
+      penglihatanKabur: penglihatanKabur!,
+      gatalGatal: false,
       mudahMarah: false,
+      lukaSulitSembuh: lukaSulitSembuh!,
+      kelemahanSebagianTubuh: false,
       kakuOtot: kesemutanNyeri!,
+      rambutRontok: false,
       obesitas: kolesterolTinggiObesitas!,
     );
 
-    bool isPositif = hasilPrediksi == "Positif Diabetes";
+    final String hasilPrediksi = hasilTree.hasilPrediksi;
+    final double akurasiModel = hasilTree.modelAccuracy;
+    final double confidenceCabang = hasilTree.confidence;
+    final bool isPositif = hasilPrediksi == "Positif Diabetes";
+
     String newDocId = '';
+    final currentUser = FirebaseAuth.instance.currentUser;
 
     try {
       var docRef = await FirebaseFirestore.instance
           .collection('screening_results')
           .add({
+        'userId': currentUser?.uid,
+        'email': currentUser?.email,
         'nama': widget.nama,
         'umur': umurInt,
         'jenisKelamin': widget.jenisKelamin,
@@ -108,6 +121,9 @@ class _Skrining2PageState extends State<Skrining2Page> {
         'usiaDiatas40': usiaDiatas40,
         'kolesterolTinggiObesitas': kolesterolTinggiObesitas,
         'hasilPrediksi': hasilPrediksi,
+        'akurasiModel': akurasiModel,
+        'confidenceCabang': confidenceCabang,
+        'metode': 'Decision Tree (JSON)',
         'waktuSkrining': FieldValue.serverTimestamp(),
       });
       newDocId = docRef.id;
@@ -121,22 +137,72 @@ class _Skrining2PageState extends State<Skrining2Page> {
       _isLoading = false;
     });
 
-    // Mapping 14 data jawaban untuk tabel laporan
     var answersTableData = [
-      {'q': 'Apakah Anda sering merasa haus berlebihan (Polidipsia)?', 'a': seringHausBerlebihan! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?', 'a': seringBAKMalamHari! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?', 'a': cepatLapar! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?', 'a': penurunanBeratBadan! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda sering merasa lelah, lemas, dan kurang berenergi?', 'a': lemasKurangBerenergi! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah penglihatan Anda sering kabur atau berbayang?', 'a': penglihatanKabur! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?', 'a': lukaSulitSembuh! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?', 'a': kesemutanNyeri! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?', 'a': infeksiBerulang! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?', 'a': riwayatKeluarga! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda memiliki riwayat tekanan darah tinggi (Hipertensi)?', 'a': riwayatHipertensi! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?', 'a': jarangAktivitasFisik! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah usia Anda saat ini di atas 40 tahun?', 'a': usiaDiatas40! ? 'Ya' : 'Tidak'},
-      {'q': 'Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?', 'a': kolesterolTinggiObesitas! ? 'Ya' : 'Tidak'},
+      {
+        'q': 'Apakah Anda sering merasa haus berlebihan (Polidipsia)?',
+        'a': seringHausBerlebihan! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?',
+        'a': seringBAKMalamHari! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?',
+        'a': cepatLapar! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?',
+        'a': penurunanBeratBadan! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q': 'Apakah Anda sering merasa lelah, lemas, dan kurang berenergi?',
+        'a': lemasKurangBerenergi! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q': 'Apakah penglihatan Anda sering kabur atau berbayang?',
+        'a': penglihatanKabur! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?',
+        'a': lukaSulitSembuh! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?',
+        'a': kesemutanNyeri! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?',
+        'a': infeksiBerulang! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?',
+        'a': riwayatKeluarga! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q': 'Apakah Anda memiliki riwayat tekanan darah tinggi (Hipertensi)?',
+        'a': riwayatHipertensi! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?',
+        'a': jarangAktivitasFisik! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q': 'Apakah usia Anda saat ini di atas 40 tahun?',
+        'a': usiaDiatas40! ? 'Ya' : 'Tidak'
+      },
+      {
+        'q':
+        'Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?',
+        'a': kolesterolTinggiObesitas! ? 'Ya' : 'Tidak'
+      },
     ];
 
     Navigator.pushReplacement(
@@ -303,76 +369,87 @@ class _Skrining2PageState extends State<Skrining2Page> {
                       ],
                     ),
                   ),
-                // Render 14 Kartu Pertanyaan
                 _buildQuestionCard(
                   number: 1,
-                  question: "Apakah Anda sering merasa haus berlebihan (Polidipsia)?",
+                  question:
+                  "Apakah Anda sering merasa haus berlebihan (Polidipsia)?",
                   value: seringHausBerlebihan,
                   onChanged: (val) => setState(() => seringHausBerlebihan = val),
                 ),
                 _buildQuestionCard(
                   number: 2,
-                  question: "Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?",
+                  question:
+                  "Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?",
                   value: seringBAKMalamHari,
                   onChanged: (val) => setState(() => seringBAKMalamHari = val),
                 ),
                 _buildQuestionCard(
                   number: 3,
-                  question: "Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?",
+                  question:
+                  "Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?",
                   value: cepatLapar,
                   onChanged: (val) => setState(() => cepatLapar = val),
                 ),
                 _buildQuestionCard(
                   number: 4,
-                  question: "Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?",
+                  question:
+                  "Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?",
                   value: penurunanBeratBadan,
                   onChanged: (val) => setState(() => penurunanBeratBadan = val),
                 ),
                 _buildQuestionCard(
                   number: 5,
-                  question: "Apakah Anda sering merasa lelah, lemas, dan kurang berenergi?",
+                  question:
+                  "Apakah Anda sering merasa lelah, lemas, dan kurang berenergi?",
                   value: lemasKurangBerenergi,
                   onChanged: (val) => setState(() => lemasKurangBerenergi = val),
                 ),
                 _buildQuestionCard(
                   number: 6,
-                  question: "Apakah penglihatan Anda sering kabur atau berbayang?",
+                  question:
+                  "Apakah penglihatan Anda sering kabur atau berbayang?",
                   value: penglihatanKabur,
                   onChanged: (val) => setState(() => penglihatanKabur = val),
                 ),
                 _buildQuestionCard(
                   number: 7,
-                  question: "Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?",
+                  question:
+                  "Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?",
                   value: lukaSulitSembuh,
                   onChanged: (val) => setState(() => lukaSulitSembuh = val),
                 ),
                 _buildQuestionCard(
                   number: 8,
-                  question: "Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?",
+                  question:
+                  "Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?",
                   value: kesemutanNyeri,
                   onChanged: (val) => setState(() => kesemutanNyeri = val),
                 ),
                 _buildQuestionCard(
                   number: 9,
-                  question: "Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?",
+                  question:
+                  "Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?",
                   value: infeksiBerulang,
                   onChanged: (val) => setState(() => infeksiBerulang = val),
                 ),
                 _buildQuestionCard(
                   number: 10,
-                  question: "Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?",
+                  question:
+                  "Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?",
                   value: riwayatKeluarga,
                   onChanged: (val) => setState(() => riwayatKeluarga = val),
                 ),
                 _buildQuestionCard(
                   number: 11,
-                  question: "Apakah Anda memiliki riwayat tekanan darah tinggi (Hipertensi)?",
+                  question:
+                  "Apakah Anda memiliki riwayat tekanan darah tinggi (Hipertensi)?",
                   value: riwayatHipertensi,
                   onChanged: (val) => setState(() => riwayatHipertensi = val),
                 ),
                 _buildQuestionCard(
                   number: 12,
-                  question: "Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?",
+                  question:
+                  "Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?",
                   value: jarangAktivitasFisik,
                   onChanged: (val) => setState(() => jarangAktivitasFisik = val),
                 ),
@@ -384,9 +461,11 @@ class _Skrining2PageState extends State<Skrining2Page> {
                 ),
                 _buildQuestionCard(
                   number: 14,
-                  question: "Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?",
+                  question:
+                  "Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?",
                   value: kolesterolTinggiObesitas,
-                  onChanged: (val) => setState(() => kolesterolTinggiObesitas = val),
+                  onChanged: (val) =>
+                      setState(() => kolesterolTinggiObesitas = val),
                 ),
                 const SizedBox(height: 16),
                 SizedBox(
@@ -486,45 +565,45 @@ class _Skrining2PageState extends State<Skrining2Page> {
             ],
           ),
           const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: RadioListTile<bool>(
-                  title: const Text(
-                    'Ya',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF0F172A),
-                      fontWeight: FontWeight.w500,
+          RadioGroup<bool>(
+            groupValue: value,
+            onChanged: onChanged,
+            child: Row(
+              children: [
+                Expanded(
+                  child: RadioListTile<bool>(
+                    title: const Text(
+                      'Ya',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF0F172A),
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
+                    value: true,
+                    activeColor: const Color(0xFF5B4AF4),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
                   ),
-                  value: true,
-                  groupValue: value,
-                  activeColor: const Color(0xFF5B4AF4),
-                  onChanged: onChanged,
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
                 ),
-              ),
-              Expanded(
-                child: RadioListTile<bool>(
-                  title: const Text(
-                    'Tidak',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF0F172A),
-                      fontWeight: FontWeight.w500,
+                Expanded(
+                  child: RadioListTile<bool>(
+                    title: const Text(
+                      'Tidak',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF0F172A),
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
+                    value: false,
+                    activeColor: const Color(0xFF5B4AF4),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
                   ),
-                  value: false,
-                  groupValue: value,
-                  activeColor: const Color(0xFF5B4AF4),
-                  onChanged: onChanged,
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

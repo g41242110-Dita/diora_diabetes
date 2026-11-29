@@ -4,6 +4,18 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class AdminInAppNotification {
+  final String title;
+  final String body;
+  final int initialTabIndex;
+
+  const AdminInAppNotification({
+    required this.title,
+    required this.body,
+    required this.initialTabIndex,
+  });
+}
+
 class AdminActivityNotificationService {
   AdminActivityNotificationService._();
   static final AdminActivityNotificationService instance =
@@ -13,17 +25,25 @@ class AdminActivityNotificationService {
   static const String _keyUserActivityNotif = 'admin_notifikasi_aktivitas_user';
   static const String _keyKnownUserIds = 'admin_known_user_ids';
   static const String _keyKnownScreeningIds = 'admin_known_screening_ids';
+  static const String _keyKnownFeedbackIds = 'admin_known_feedback_ids';
 
   static const String _channelId = 'diora_admin_activity_channel';
   static const String _channelName = 'Aktivitas Pengguna Admin';
   static const String _channelDescription =
-      'Notifikasi saat ada pendaftaran atau skrining baru di Diora';
+      'Notifikasi saat ada pendaftaran, skrining, atau kritik dan saran baru di Diora';
 
   final FlutterLocalNotificationsPlugin _localNotifications =
   FlutterLocalNotificationsPlugin();
 
+  final StreamController<AdminInAppNotification> _inAppController =
+  StreamController<AdminInAppNotification>.broadcast();
+
+  Stream<AdminInAppNotification> get onInAppNotification =>
+      _inAppController.stream;
+
   StreamSubscription<QuerySnapshot>? _usersSub;
   StreamSubscription<QuerySnapshot>? _screeningsSub;
+  StreamSubscription<QuerySnapshot>? _feedbackSub;
 
   bool _isLocalNotifInitialized = false;
   bool _aktifkanNotifikasi = true;
@@ -31,8 +51,10 @@ class AdminActivityNotificationService {
 
   Set<String> _knownUserIds = {};
   Set<String> _knownScreeningIds = {};
+  Set<String> _knownFeedbackIds = {};
   bool _hasLoadedKnownUsers = false;
   bool _hasLoadedKnownScreenings = false;
+  bool _hasLoadedKnownFeedback = false;
 
   int _notificationIdCounter = 1000;
 
@@ -92,6 +114,12 @@ class AdminActivityNotificationService {
       _knownScreeningIds = savedScreenings.toSet();
       _hasLoadedKnownScreenings = true;
     }
+
+    final savedFeedback = prefs.getStringList(_keyKnownFeedbackIds);
+    if (savedFeedback != null) {
+      _knownFeedbackIds = savedFeedback.toSet();
+      _hasLoadedKnownFeedback = true;
+    }
   }
 
   Future<void> _saveKnownIds() async {
@@ -99,6 +127,7 @@ class AdminActivityNotificationService {
     await prefs.setStringList(_keyKnownUserIds, _knownUserIds.toList());
     await prefs.setStringList(
         _keyKnownScreeningIds, _knownScreeningIds.toList());
+    await prefs.setStringList(_keyKnownFeedbackIds, _knownFeedbackIds.toList());
   }
 
   Future<void> setPreferences({
@@ -113,6 +142,23 @@ class AdminActivityNotificationService {
   }
 
   void attachContext(BuildContext context) {}
+
+  Future<void> _notifyBoth({
+    required String title,
+    required String body,
+    required int initialTabIndex,
+  }) async {
+    await _showSystemNotification(title: title, body: body);
+    if (!_inAppController.isClosed) {
+      _inAppController.add(
+        AdminInAppNotification(
+          title: title,
+          body: body,
+          initialTabIndex: initialTabIndex,
+        ),
+      );
+    }
+  }
 
   void startListening() async {
     await _initLocalNotifications();
@@ -149,9 +195,10 @@ class AdminActivityNotificationService {
             ? nama
             : (email.contains('@') ? email.split('@').first : 'Pengguna baru');
 
-        await _showSystemNotification(
+        await _notifyBoth(
           title: 'Pendaftaran Baru',
           body: '$displayUser baru saja mendaftar di aplikasi Diora.',
+          initialTabIndex: 0,
         );
       }
 
@@ -201,9 +248,59 @@ class AdminActivityNotificationService {
 
         final statusText = hasil.isNotEmpty ? ' ($hasil)' : '';
 
-        await _showSystemNotification(
+        await _notifyBoth(
           title: 'Skrining Diabetes Baru',
           body: '$displayUser telah menyelesaikan skrining$statusText.',
+          initialTabIndex: 0,
+        );
+      }
+
+      if (hasNew) {
+        await _saveKnownIds();
+      }
+    });
+
+    _feedbackSub ??= FirebaseFirestore.instance
+        .collection('feedback')
+        .snapshots()
+        .listen((snapshot) async {
+      if (!_hasLoadedKnownFeedback) {
+        _knownFeedbackIds = snapshot.docs.map((d) => d.id).toSet();
+        _hasLoadedKnownFeedback = true;
+        await _saveKnownIds();
+        return;
+      }
+
+      bool hasNew = false;
+      for (final doc in snapshot.docs) {
+        if (_knownFeedbackIds.contains(doc.id)) continue;
+
+        _knownFeedbackIds.add(doc.id);
+        hasNew = true;
+
+        if (!_aktifkanNotifikasi || !_notifikasiAktivitasUser) continue;
+
+        final data = doc.data() as Map<String, dynamic>? ?? {};
+        final nama =
+        (data['namaUser'] ?? data['nama'] ?? '').toString().trim();
+        final email =
+        (data['userEmail'] ?? data['email'] ?? '').toString().trim();
+        final displayUser = nama.isNotEmpty
+            ? nama
+            : (email.contains('@') ? email.split('@').first : 'Pengguna');
+
+        final kategori = (data['kategori'] ?? '').toString().trim();
+        final pesan = (data['pesan'] ?? '').toString().trim();
+        final shortPesan =
+        pesan.length > 60 ? '${pesan.substring(0, 60)}...' : pesan;
+        final kategoriText = kategori.isNotEmpty ? ' [$kategori]' : '';
+
+        await _notifyBoth(
+          title: 'Kritik & Saran Baru',
+          body: shortPesan.isNotEmpty
+              ? '$displayUser$kategoriText: "$shortPesan"'
+              : '$displayUser mengirimkan kritik dan saran baru.',
+          initialTabIndex: 1,
         );
       }
 
@@ -254,7 +351,9 @@ class AdminActivityNotificationService {
   void dispose() {
     _usersSub?.cancel();
     _screeningsSub?.cancel();
+    _feedbackSub?.cancel();
     _usersSub = null;
     _screeningsSub = null;
+    _feedbackSub = null;
   }
 }
