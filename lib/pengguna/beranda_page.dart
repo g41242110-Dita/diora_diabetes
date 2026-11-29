@@ -343,7 +343,6 @@ class _BerandaPageState extends State<BerandaPage>
 
     return Stack(
       children: [
-        // 1. ANIMASI LATAR BELAKANG (FLOATING GLOW ORBS + PARTIKEL SPARKLE)
         AnimatedBuilder(
           animation: _bgAnimController,
           builder: (context, child) {
@@ -406,12 +405,9 @@ class _BerandaPageState extends State<BerandaPage>
             );
           },
         ),
-
-        // 2. LAYOUT STAY (TANPA SCROLL)
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // HEADER GELOMBANG DENGAN ILUSTRASI SAMAR + KARTU UTAMA LIQUID HALUS
             Stack(
               clipBehavior: Clip.none,
               children: [
@@ -574,8 +570,6 @@ class _BerandaPageState extends State<BerandaPage>
                     ),
                   ),
                 ),
-
-                // KARTU FITUR UTAMA LIQUID HALUS
                 Positioned(
                   top: heroTop,
                   left: hPad,
@@ -700,10 +694,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ),
               ],
             ),
-
             SizedBox(height: afterWaveGap),
-
-            // LAYANAN & MENU
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Column(
@@ -789,10 +780,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ],
               ),
             ),
-
             SizedBox(height: sectionGap),
-
-            // PROGRES KESEHATAN
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Material(
@@ -887,10 +875,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ),
               ),
             ),
-
             SizedBox(height: sectionGap),
-
-            // HEADER ARTIKEL TERBARU
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
               child: Row(
@@ -922,10 +907,7 @@ class _BerandaPageState extends State<BerandaPage>
                 ],
               ),
             ),
-
             const SizedBox(height: 7),
-
-            // ARTIKEL TERBARU
             Expanded(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(hPad - 8, 0, hPad - 8, 12),
