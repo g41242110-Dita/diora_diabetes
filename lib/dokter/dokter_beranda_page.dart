@@ -528,18 +528,6 @@ class _DokterDashboardContentView extends StatelessWidget {
     required this.onNotificationTap,
   });
 
-  Uint8List? _decodePhotoBytes(dynamic rawBase64) {
-    if (rawBase64 == null) return null;
-    final str = rawBase64.toString().trim();
-    if (str.isEmpty) return null;
-    try {
-      final cleaned = str.contains(',') ? str.split(',').last : str;
-      return base64Decode(cleaned);
-    } catch (_) {
-      return null;
-    }
-  }
-
   Widget _buildAntreanPasienAvatar(String namaPasien) {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('users').snapshots(),
@@ -556,8 +544,14 @@ class _DokterDashboardContentView extends StatelessWidget {
                 .trim()
                 .toLowerCase();
             if (dbNama == targetNama || dbNama.contains(targetNama)) {
-              pasienPhoto = extractRawPhotoData(map);
-              if (pasienPhoto != null) break;
+              final candidate = extractRawPhotoData(map);
+              if (candidate != null &&
+                  (candidate.startsWith('http://') ||
+                      candidate.startsWith('https://') ||
+                      decodeBase64PhotoSafe(candidate) != null)) {
+                pasienPhoto = candidate;
+                break;
+              }
             }
           }
         }
@@ -694,15 +688,56 @@ class _DokterDashboardContentView extends StatelessWidget {
     return '${_namaHari(date.weekday)}, ${date.day} ${bulanList[date.month]} ${date.year}';
   }
 
+  /// Mengecek shift yang sedang berlangsung saat ini, termasuk shift malam
+  /// dari kemarin (misal Sabtu 23.00 - Minggu 07.00) saat pukul 00.00 - 06.59.
+  BerandaMap? _getOngoingNightOrTodayShift(BerandaMap jadwalShift) {
+    final now = DateTime.now();
+    final int jamSekarang = now.hour;
+
+    // 1. Cek shift malam kemarin yang masih berjalan lewat tengah malam
+    if (jamSekarang < 7) {
+      final kemarin = now.subtract(const Duration(days: 1));
+      final String hariKemarin = _namaHari(kemarin.weekday);
+      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
+      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+        if (mulai > selesai && jamSekarang < selesai) {
+          return shiftKemarin;
+        }
+      }
+    }
+
+    // 2. Cek shift hari ini yang aktif
+    final String hariIni = _namaHari(now.weekday);
+    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
+    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
+      return shiftHariIni;
+    }
+
+    return null;
+  }
+
   bool _cekSedangPraktik(BerandaMap jadwalShift) {
     final now = DateTime.now();
     final int jamSekarang = now.hour;
 
+    if (jamSekarang < 7) {
+      final kemarin = now.subtract(const Duration(days: 1));
+      final String hariKemarin = _namaHari(kemarin.weekday);
+      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
+      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+        if (mulai > selesai && jamSekarang < selesai) return true;
+      }
+    }
+
     final String hariIni = _namaHari(now.weekday);
     final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
     if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      final int mulai = (shiftHariIni['jamMulai'] ?? 7) as int;
-      final int selesai = (shiftHariIni['jamSelesai'] ?? 15) as int;
+      final int mulai = (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
+      final int selesai = (shiftHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
       if (mulai < selesai) {
         if (jamSekarang >= mulai && jamSekarang < selesai) return true;
       } else {
@@ -710,40 +745,23 @@ class _DokterDashboardContentView extends StatelessWidget {
       }
     }
 
-    if (jamSekarang < 7) {
-      final kemarin = now.subtract(const Duration(days: 1));
-      final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
-      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
-        final int mulai = (shiftKemarin['jamMulai'] ?? 0) as int;
-        final int selesai = (shiftKemarin['jamSelesai'] ?? 0) as int;
-        if (mulai > selesai && jamSekarang < selesai) return true;
-      }
-    }
-
     return false;
   }
 
   String _getKodeJamShiftHariIni(BerandaMap jadwalShift) {
-    final now = DateTime.now();
-    final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      final int mulai = (shiftHariIni['jamMulai'] ?? 7) as int;
-      final int selesai = (shiftHariIni['jamSelesai'] ?? 15) as int;
+    final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
+    if (activeShift != null) {
+      final int mulai = (activeShift['jamMulai'] as num?)?.toInt() ?? 7;
+      final int selesai = (activeShift['jamSelesai'] as num?)?.toInt() ?? 15;
       return '${mulai.toString().padLeft(2, '0')}-${selesai.toString().padLeft(2, '0')}';
     }
     return 'OFF';
   }
 
   String _getSubtitelShiftHariIni(BerandaMap jadwalShift) {
-    final now = DateTime.now();
-    final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      return '${shiftHariIni['namaShift'] ?? 'Shift Aktif'} • WIB';
+    final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
+    if (activeShift != null) {
+      return '${activeShift['namaShift'] ?? 'Shift Aktif'} • WIB';
     }
     return 'Hari Ini Tidak Praktik';
   }
@@ -752,7 +770,15 @@ class _DokterDashboardContentView extends StatelessWidget {
   Widget build(BuildContext context) {
     final DateTime sekarang = DateTime.now();
     final String tanggalHariIniIso = _formatDateIso(sekarang);
+    final String tanggalKemarinIso =
+    _formatDateIso(sekarang.subtract(const Duration(days: 1)));
     final String tanggalLengkap = _formatTanggalIndonesia(sekarang);
+
+    // Jika sedang shift malam dini hari (00.00 - 06.59), tanggal booking shift
+    // tercatat di tanggal hari mulainya (kemarin).
+    final List<String> activeBookingDates = sekarang.hour < 7
+        ? [tanggalHariIniIso, tanggalKemarinIso]
+        : [tanggalHariIniIso];
 
     return StreamBuilder<DocumentSnapshot>(
       stream: FirebaseFirestore.instance
@@ -764,8 +790,7 @@ class _DokterDashboardContentView extends StatelessWidget {
         String spesialisasi = 'Dokter Spesialis Penyakit Dalam';
         bool sedangPraktik = false;
         BerandaMap jadwalShift = {};
-        Uint8List? photoBytes;
-        String? photoUrl;
+        String? doctorRawPhoto;
 
         if (doctorSnapshot.hasData && doctorSnapshot.data!.exists) {
           final docData = doctorSnapshot.data!.data() as BerandaMap;
@@ -773,18 +798,7 @@ class _DokterDashboardContentView extends StatelessWidget {
           spesialisasi = docData['spesialis'] ?? spesialisasi;
           jadwalShift = (docData['jadwal_shift'] as BerandaMap?) ?? {};
           sedangPraktik = _cekSedangPraktik(jadwalShift);
-          photoBytes = _decodePhotoBytes(docData['photoBase64']);
-          if (docData['photoUrl'] != null &&
-              docData['photoUrl'].toString().trim().isNotEmpty) {
-            photoUrl = docData['photoUrl'].toString().trim();
-          }
-        }
-
-        ImageProvider? avatarProvider;
-        if (photoBytes != null) {
-          avatarProvider = MemoryImage(photoBytes);
-        } else if (photoUrl != null) {
-          avatarProvider = NetworkImage(photoUrl);
+          doctorRawPhoto = extractRawPhotoData(docData);
         }
 
         final String kodeJamShift = _getKodeJamShiftHariIni(jadwalShift);
@@ -794,7 +808,7 @@ class _DokterDashboardContentView extends StatelessWidget {
           stream: FirebaseFirestore.instance
               .collection('consultation_bookings')
               .where('doctor_id', isEqualTo: doctorId)
-              .where('booking_date', isEqualTo: tanggalHariIniIso)
+              .where('booking_date', whereIn: activeBookingDates)
               .snapshots(),
           builder: (context, bookingSnapshot) {
             final bookingDocs = bookingSnapshot.data?.docs ?? [];
@@ -812,7 +826,10 @@ class _DokterDashboardContentView extends StatelessWidget {
                     if (!_isPesanMilikDokter(doc)) continue;
                     final msgData = doc.data() as BerandaMap;
                     if (_isDokumenPdfSkriningData(msgData) &&
-                        _isDokumenHariIni(doc, msgData, tanggalHariIniIso)) {
+                        (_isDokumenHariIni(doc, msgData, tanggalHariIniIso) ||
+                            (sekarang.hour < 7 &&
+                                _isDokumenHariIni(
+                                    doc, msgData, tanggalKemarinIso)))) {
                       totalPdfSkriningHariIni++;
                     }
                   }
@@ -863,15 +880,13 @@ class _DokterDashboardContentView extends StatelessWidget {
                                           ),
                                         ],
                                       ),
-                                      child: CircleAvatar(
+                                      child: buildUniversalCircleAvatar(
+                                        rawPhoto: doctorRawPhoto,
+                                        fallbackLabel: namaDokter,
                                         radius: 22,
-                                        backgroundColor: const Color(0xFFEEF2FF),
-                                        backgroundImage: avatarProvider,
-                                        child: avatarProvider == null
-                                            ? const Icon(Icons.person_rounded,
-                                            color: Color(0xFF6366F1),
-                                            size: 26)
-                                            : null,
+                                        backgroundColor:
+                                        const Color(0xFFEEF2FF),
+                                        accentColor: const Color(0xFF6366F1),
                                       ),
                                     ),
                                     const SizedBox(width: 12),
@@ -1096,7 +1111,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                     const SizedBox(height: 4),
                                     Text(
                                       totalKonsulHariIni > 0
-                                          ? 'Terdapat $totalKonsulHariIni jadwal konsultasi pasien hari ini dan $totalPdfSkriningHariIni laporan PDF masuk hari ini.'
+                                          ? 'Terdapat $totalKonsulHariIni jadwal konsultasi pasien aktif dan $totalPdfSkriningHariIni laporan PDF masuk.'
                                           : 'Belum ada jadwal pasien masuk hari ini. Terdapat $totalPdfSkriningHariIni laporan PDF skrining hari ini.',
                                       style: const TextStyle(
                                         color: Color(0xFF94A3B8),
@@ -1153,7 +1168,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                     metricValue: '$totalKonsulHariIni',
                                     title: 'Konsultasi Aktif',
                                     subtitle: totalKonsulHariIni > 0
-                                        ? '$totalKonsulHariIni Pasien Hari Ini'
+                                        ? '$totalKonsulHariIni Pasien Aktif'
                                         : 'Belum Ada Antrean',
                                   ),
                                 ),
