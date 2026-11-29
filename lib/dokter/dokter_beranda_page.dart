@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -19,6 +19,14 @@ import '../widgets/universal_avatar_helper.dart';
 
 typedef BerandaMap = Map<String, dynamic>;
 
+BerandaMap _asBerandaMap(Object? raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) {
+    return raw.map((k, v) => MapEntry(k.toString(), v));
+  }
+  return <String, dynamic>{};
+}
+
 class DokterBerandaPage extends StatefulWidget {
   final String? doctorId;
 
@@ -30,19 +38,31 @@ class DokterBerandaPage extends StatefulWidget {
 
 class DokterBerandaPageState extends State<DokterBerandaPage> {
   int currentIndex = 0;
-  bool hasUnreadNotif = false;
-  bool _isInitialBookingLoad = true;
-  bool _isInitialChatLoad = true;
-  bool _isInitialShiftNotifLoad = true;
+
+  DateTime? _lastNotifReadAt;
+  bool _hasLoadedReadTimestamp = false;
+  final Set<String> _notifiedEventIds = <String>{};
+
+  int _unreadBookingCount = 0;
+  int _unreadMessageCount = 0;
+  int _unreadReviewCount = 0;
+  int _unreadShiftCount = 0;
+
+  int get totalUnreadNotifCount =>
+      _unreadBookingCount +
+          _unreadMessageCount +
+          _unreadReviewCount +
+          _unreadShiftCount;
 
   final FlutterLocalNotificationsPlugin _localNotificationsPlugin =
   FlutterLocalNotificationsPlugin();
 
   static const AndroidNotificationChannel _dioraAlertChannel =
   AndroidNotificationChannel(
-    'diora_dokter_alerts_v1',
-    'Notifikasi Pasien & Chat Dokter',
-    description: 'Pemberitahuan booking konsultasi, pesan pasien, dan shift',
+    'diora_dokter_alerts_v2',
+    'Notifikasi Dokter Diora',
+    description:
+    'Pemberitahuan booking konsultasi, pesan pasien, ulasan, dan shift dokter',
     importance: Importance.max,
     playSound: true,
     enableVibration: true,
@@ -57,12 +77,32 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
   @override
   void initState() {
     super.initState();
-    _initLocalNotification();
-    if (_activeDoctorId.isNotEmpty) {
-      _dengarkanBookingMasuk();
-      _dengarkanPesanChatMasuk();
-      _dengarkanNotifikasiShift();
-    }
+    _initAllNotifications();
+  }
+
+  Future<void> _initAllNotifications() async {
+    await _initLocalNotification();
+    if (_activeDoctorId.isEmpty) return;
+
+    try {
+      final docSnap = await FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(_activeDoctorId)
+          .get();
+      if (docSnap.exists) {
+        final BerandaMap data = _asBerandaMap(docSnap.data());
+        final Object? rawTs = data['lastNotifReadAt'];
+        if (rawTs is Timestamp) {
+          _lastNotifReadAt = rawTs.toDate();
+        }
+      }
+    } catch (_) {}
+
+    _hasLoadedReadTimestamp = true;
+    _dengarkanBookingMasuk();
+    _dengarkanPesanChatMasuk();
+    _dengarkanNotifikasiShift();
+    _dengarkanUlasanPasienMasuk();
   }
 
   Future<void> _initLocalNotification() async {
@@ -80,7 +120,8 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     await _localNotificationsPlugin.initialize(
       initializationSettings,
       onDidReceiveNotificationResponse: _handleNotificationTap,
-      onDidReceiveBackgroundNotificationResponse: _handleBackgroundNotificationTap,
+      onDidReceiveBackgroundNotificationResponse:
+      _handleBackgroundNotificationTap,
     );
 
     final androidImplementation =
@@ -108,9 +149,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
   void _handleNotificationTap(NotificationResponse response) {
     if (!mounted || _activeDoctorId.isEmpty) return;
 
-    if (hasUnreadNotif) {
-      setState(() => hasUnreadNotif = false);
-    }
+    _tandaiSemuaNotifTerbaca();
 
     final String rawPayload = (response.payload ?? '').trim();
     if (rawPayload.isEmpty) {
@@ -119,7 +158,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     }
 
     try {
-      final decoded = jsonDecode(rawPayload);
+      final Object? decoded = jsonDecode(rawPayload);
       if (decoded is Map) {
         final String type = (decoded['type'] ?? '').toString();
         if (type == 'chat') {
@@ -155,6 +194,9 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         } else if (type == 'booking') {
           setState(() => currentIndex = 2);
           return;
+        } else if (type == 'review') {
+          setState(() => currentIndex = 4);
+          return;
         }
       }
     } catch (_) {}
@@ -162,11 +204,36 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     _bukaHalamanNotifikasi(context);
   }
 
+  bool _isEventUnread(DateTime? eventTime) {
+    if (!_hasLoadedReadTimestamp) return false;
+    if (_lastNotifReadAt == null) return true;
+    if (eventTime == null) return true;
+    return eventTime.isAfter(_lastNotifReadAt!);
+  }
+
+  DateTime? _extractTimestamp(BerandaMap data) {
+    final Object? raw = data['timestamp'] ??
+        data['created_at'] ??
+        data['createdAt'] ??
+        data['waktu'];
+    if (raw is Timestamp) return raw.toDate();
+    return null;
+  }
+
   Future<void> _showHeadsUpNotification({
+    required String eventKey,
     required String judul,
     required String pesan,
     String? payload,
   }) async {
+    if (_notifiedEventIds.contains(eventKey)) return;
+    _notifiedEventIds.add(eventKey);
+
+    try {
+      SystemSound.play(SystemSoundType.alert);
+      HapticFeedback.heavyImpact();
+    } catch (_) {}
+
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       _dioraAlertChannel.id,
       _dioraAlertChannel.name,
@@ -183,7 +250,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     NotificationDetails(android: androidDetails);
 
     await _localNotificationsPlugin.show(
-      DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      eventKey.hashCode.abs() % 100000,
       judul,
       pesan,
       notificationDetails,
@@ -195,7 +262,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     final String docId = _activeDoctorId.trim();
     if (docId.isEmpty) return false;
 
-    final data = doc.data() as BerandaMap? ?? {};
+    final BerandaMap data = _asBerandaMap(doc.data());
 
     final String senderId =
     (data['senderId'] ?? data['sender_id'] ?? '').toString().trim();
@@ -231,45 +298,57 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .where('doctor_id', isEqualTo: _activeDoctorId)
         .snapshots()
         .listen((snapshot) {
-      if (_isInitialBookingLoad) {
-        _isInitialBookingLoad = false;
-        return;
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
+        }
       }
 
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data() as BerandaMap? ?? {};
-          final namaPasien = (data['user_id'] ??
-              data['bookedByUserId'] ??
-              data['patient_name'] ??
-              'Pasien')
-              .toString();
-          final jamSesi =
-          (data['booking_time'] ?? data['jam_sesi'] ?? '').toString();
-          final tanggal =
-          (data['booking_date'] ?? data['tanggal'] ?? '').toString();
+      if (mounted) {
+        setState(() => _unreadBookingCount = unread);
+      }
 
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String namaPasien = (data['user_id'] ??
+            data['bookedByUserId'] ??
+            data['patient_name'] ??
+            'Pasien')
+            .toString();
+        final String jamSesi =
+        (data['booking_time'] ?? data['jam_sesi'] ?? '').toString();
+        final String tanggal =
+        (data['booking_date'] ?? data['tanggal'] ?? '').toString();
 
-          final detailWaktu = [
-            if (tanggal.isNotEmpty) tanggal,
-            if (jamSesi.isNotEmpty) '$jamSesi WIB',
-          ].join(' • ');
+        final String detailWaktu = [
+          if (tanggal.isNotEmpty) tanggal,
+          if (jamSesi.isNotEmpty) '$jamSesi WIB',
+        ].join(' • ');
 
-          _showHeadsUpNotification(
-            judul: 'Booking Konsultasi Baru',
-            pesan: detailWaktu.isNotEmpty
-                ? '$namaPasien menjadwalkan konsultasi ($detailWaktu).'
-                : '$namaPasien menjadwalkan konsultasi baru.',
-            payload: jsonEncode({
-              'type': 'booking',
-              'namaPasien': namaPasien,
-              'jamSesi': jamSesi,
-              'tanggalBooking': tanggal,
-            }),
-          );
-        }
+        _showHeadsUpNotification(
+          eventKey: 'booking_${latestDoc.id}',
+          judul: 'Booking Konsultasi Baru',
+          pesan: detailWaktu.isNotEmpty
+              ? '$namaPasien menjadwalkan konsultasi ($detailWaktu).'
+              : '$namaPasien menjadwalkan konsultasi baru.',
+          payload: jsonEncode({
+            'type': 'booking',
+            'namaPasien': namaPasien,
+            'jamSesi': jamSesi,
+            'tanggalBooking': tanggal,
+          }),
+        );
       }
     });
   }
@@ -279,50 +358,110 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .collectionGroup('messages')
         .snapshots()
         .listen((snapshot) {
-      if (_isInitialChatLoad) {
-        _isInitialChatLoad = false;
-        return;
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        if (!_isPesanMasukUntukDokter(doc)) continue;
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
+        }
       }
 
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          if (!_isPesanMasukUntukDokter(change.doc)) continue;
+      if (mounted) {
+        setState(() => _unreadMessageCount = unread);
+      }
 
-          final data = change.doc.data() as BerandaMap? ?? {};
-          final String pesanTeks =
-          (data['text'] ?? data['message'] ?? 'Mengirim pesan baru...')
-              .toString();
-          final bool isSummary = data['isScreeningSummary'] == true;
-          final String roomId = change.doc.reference.parent.parent?.id ?? '';
-          final String namaPasien = (data['namaPasien'] ??
-              data['patientName'] ??
-              data['senderId'] ??
-              data['sender_id'] ??
-              (roomId.contains('_') ? roomId.split('_').first : 'Pasien'))
-              .toString();
-          final String jamSesi =
-          (data['booking_time'] ?? data['jam_sesi'] ?? 'Sesi Aktif')
-              .toString();
-          final String tanggalBooking =
-          (data['booking_date'] ?? data['tanggal'] ?? '').toString();
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String pesanTeks =
+        (data['text'] ?? data['message'] ?? 'Mengirim pesan baru...')
+            .toString();
+        final bool isSummary = data['isScreeningSummary'] == true;
+        final String roomId = latestDoc.reference.parent.parent?.id ?? '';
+        final String namaPasien = (data['namaPasien'] ??
+            data['patientName'] ??
+            data['senderId'] ??
+            data['sender_id'] ??
+            (roomId.contains('_') ? roomId.split('_').first : 'Pasien'))
+            .toString();
+        final String jamSesi =
+        (data['booking_time'] ?? data['jam_sesi'] ?? 'Sesi Aktif')
+            .toString();
+        final String tanggalBooking =
+        (data['booking_date'] ?? data['tanggal'] ?? '').toString();
 
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
+        _showHeadsUpNotification(
+          eventKey: 'msg_${latestDoc.id}',
+          judul: isSummary
+              ? 'Laporan Skrining PDF dari Pasien'
+              : 'Pesan Baru dari $namaPasien',
+          pesan: isSummary
+              ? '$namaPasien melampirkan dokumen PDF hasil skrining.'
+              : pesanTeks,
+          payload: jsonEncode({
+            'type': isSummary ? 'screening' : 'chat',
+            'roomId': roomId,
+            'namaPasien': namaPasien,
+            'jamSesi': jamSesi,
+            'tanggalBooking': tanggalBooking,
+          }),
+        );
+      }
+    });
+  }
 
-          _showHeadsUpNotification(
-            judul: isSummary
-                ? 'Laporan Skrining PDF dari Pasien'
-                : 'Pesan Baru dari Pasien',
-            pesan: pesanTeks,
-            payload: jsonEncode({
-              'type': 'chat',
-              'roomId': roomId,
-              'namaPasien': namaPasien,
-              'jamSesi': jamSesi,
-              'tanggalBooking': tanggalBooking,
-            }),
-          );
+  void _dengarkanUlasanPasienMasuk() {
+    FirebaseFirestore.instance
+        .collection('doctors')
+        .doc(_activeDoctorId)
+        .collection('reviews')
+        .snapshots()
+        .listen((snapshot) {
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
         }
+      }
+
+      if (mounted) {
+        setState(() => _unreadReviewCount = unread);
+      }
+
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String namaPasien =
+        (data['namaUser'] ?? data['userId'] ?? 'Pasien').toString();
+        final String rating = (data['rating'] ?? '5').toString();
+        final String ulasan = (data['ulasan'] ?? '').toString().trim();
+
+        _showHeadsUpNotification(
+          eventKey: 'review_${latestDoc.id}',
+          judul: 'Ulasan Baru ($rating ★)',
+          pesan: ulasan.isNotEmpty
+              ? '$namaPasien: "$ulasan"'
+              : '$namaPasien memberikan rating $rating bintang untuk sesi konsultasi.',
+          payload: jsonEncode({'type': 'review'}),
+        );
       }
     });
   }
@@ -333,47 +472,83 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .where('recipient_id', isEqualTo: _activeDoctorId)
         .snapshots()
         .listen((snapshot) {
-      final bool adaYangBelumDibaca = snapshot.docs.any((doc) {
-        final data = doc.data() as BerandaMap?;
-        return data?['is_read'] == false;
-      });
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
 
-      if (adaYangBelumDibaca && mounted && !hasUnreadNotif) {
-        setState(() => hasUnreadNotif = true);
-      }
-
-      if (_isInitialShiftNotifLoad) {
-        _isInitialShiftNotifLoad = false;
-        return;
-      }
-
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final data = change.doc.data() as BerandaMap?;
-          if (data == null) continue;
-          final String judul =
-          (data['title'] ?? 'Pemberitahuan Shift').toString();
-          final String pesan =
-          (data['message'] ?? 'Jadwal shift Anda telah digantikan.')
-              .toString();
-
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
-
-          _showHeadsUpNotification(
-            judul: judul,
-            pesan: pesan,
-            payload: jsonEncode({'type': 'shift'}),
-          );
+      for (final doc in snapshot.docs) {
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (data['is_read'] == false && _isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
         }
+      }
+
+      if (mounted) {
+        setState(() => _unreadShiftCount = unread);
+      }
+
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String judul =
+        (data['title'] ?? 'Pemberitahuan Shift').toString();
+        final String pesan =
+        (data['message'] ?? 'Jadwal shift Anda telah diperbarui.')
+            .toString();
+
+        _showHeadsUpNotification(
+          eventKey: 'shift_${latestDoc.id}',
+          judul: judul,
+          pesan: pesan,
+          payload: jsonEncode({'type': 'shift'}),
+        );
       }
     });
   }
 
-  void _bukaHalamanNotifikasi(BuildContext context) {
-    if (hasUnreadNotif) {
-      setState(() => hasUnreadNotif = false);
+  Future<void> _tandaiSemuaNotifTerbaca() async {
+    final now = DateTime.now();
+    if (mounted) {
+      setState(() {
+        _lastNotifReadAt = now;
+        _unreadBookingCount = 0;
+        _unreadMessageCount = 0;
+        _unreadReviewCount = 0;
+        _unreadShiftCount = 0;
+      });
     }
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(_activeDoctorId)
+          .set({
+        'lastNotifReadAt': Timestamp.fromDate(now),
+      }, SetOptions(merge: true));
+
+      final shiftSnap = await FirebaseFirestore.instance
+          .collection('notifications')
+          .where('recipient_id', isEqualTo: _activeDoctorId)
+          .where('is_read', isEqualTo: false)
+          .get();
+
+      if (shiftSnap.docs.isNotEmpty) {
+        final batch = FirebaseFirestore.instance.batch();
+        for (final d in shiftSnap.docs) {
+          batch.update(d.reference, {'is_read': true});
+        }
+        await batch.commit();
+      }
+    } catch (_) {}
+  }
+
+  void _bukaHalamanNotifikasi(BuildContext context) {
+    _tandaiSemuaNotifTerbaca();
 
     Navigator.push(
       context,
@@ -388,6 +563,12 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         ),
       ),
     );
+  }
+
+  void _switchTab(int index) {
+    setState(() {
+      currentIndex = index;
+    });
   }
 
   @override
@@ -423,20 +604,21 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     final List<Widget> pages = [
       _DokterDashboardContentView(
         doctorId: _activeDoctorId,
-        hasUnreadNotif: hasUnreadNotif,
+        unreadNotifCount: totalUnreadNotifCount,
         onNotificationTap: () => _bukaHalamanNotifikasi(context),
+        onSelectTab: _switchTab,
       ),
       DokterSkriningPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterKonsultasiPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterLokasiPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterProfilPage(doctorId: _activeDoctorId),
     ];
@@ -506,11 +688,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         ),
         bottomNavigationBar: DokterCurvedNavBar(
           selectedIndex: currentIndex,
-          onItemTapped: (index) {
-            setState(() {
-              currentIndex = index;
-            });
-          },
+          onItemTapped: _switchTab,
         ),
       ),
     );
@@ -518,1028 +696,922 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
 }
 
 class _DokterDashboardContentView extends StatelessWidget {
-  final String doctorId;
-  final bool hasUnreadNotif;
-  final VoidCallback onNotificationTap;
+final String doctorId;
+final int unreadNotifCount;
+final VoidCallback onNotificationTap;
+final ValueChanged<int> onSelectTab;
 
-  const _DokterDashboardContentView({
-    required this.doctorId,
-    required this.hasUnreadNotif,
-    required this.onNotificationTap,
-  });
+const _DokterDashboardContentView({
+required this.doctorId,
+required this.unreadNotifCount,
+required this.onNotificationTap,
+required this.onSelectTab,
+});
 
-  Widget _buildAntreanPasienAvatar(String namaPasien) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('users').snapshots(),
-      builder: (context, userSnap) {
-        String? pasienPhoto;
-        final String targetNama = namaPasien.trim().toLowerCase();
-
-        if (userSnap.hasData && targetNama.isNotEmpty) {
-          for (final doc in userSnap.data!.docs) {
-            final map = doc.data() as BerandaMap? ?? {};
-            final String dbNama =
-            (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase();
-            if (dbNama == targetNama || dbNama.contains(targetNama)) {
-              final candidate = extractRawPhotoData(map);
-              if (candidate != null &&
-                  (candidate.startsWith('http://') ||
-                      candidate.startsWith('https://') ||
-                      decodeBase64PhotoSafe(candidate) != null)) {
-                pasienPhoto = candidate;
-                break;
-              }
-            }
-          }
-        }
-
-        return buildUniversalCircleAvatar(
-          rawPhoto: pasienPhoto,
-          fallbackLabel: namaPasien,
-          radius: 22,
-          backgroundColor: const Color(0xFFEEF2FF),
-          accentColor: const Color(0xFF6366F1),
-        );
-      },
-    );
-  }
-
-  bool _isDokumenPdfSkriningData(BerandaMap msgData) {
-    final bool isSummary = msgData['isScreeningSummary'] == true;
-    final String messageType =
-    (msgData['message_type'] ?? '').toString().toLowerCase();
-    final String type = (msgData['type'] ?? '').toString().toLowerCase();
-    final String fileType =
-    (msgData['fileType'] ?? '').toString().toLowerCase();
-    final String text =
-    (msgData['text'] ?? msgData['message'] ?? '').toString().toLowerCase();
-    final String fileName = (msgData['fileName'] ??
-        msgData['namaFile'] ??
-        msgData['pdfName'] ??
-        '')
-        .toString()
-        .toLowerCase();
-    final String fileUrl = (msgData['fileUrl'] ??
-        msgData['pdfUrl'] ??
-        msgData['attachmentUrl'] ??
-        '')
-        .toString()
-        .toLowerCase();
-
-    return isSummary ||
-        messageType == 'screening_attachment' ||
-        messageType == 'pdf' ||
-        type == 'pdf' ||
-        fileType == 'pdf' ||
-        fileName.endsWith('.pdf') ||
-        fileUrl.endsWith('.pdf') ||
-        text.contains('.pdf') ||
-        text.contains('hasil skrining') ||
-        text.contains('screening');
-  }
-
-  bool _isDokumenHariIni(
-      DocumentSnapshot doc,
-      BerandaMap msgData,
-      String tanggalHariIniIso,
-      ) {
-    final String explicitDate = (msgData['booking_date'] ??
-        msgData['tanggal'] ??
-        msgData['date'] ??
-        '')
-        .toString()
-        .trim();
-    if (explicitDate.isNotEmpty) {
-      return explicitDate.startsWith(tanggalHariIniIso);
-    }
-
-    final String roomPath = doc.reference.parent.parent?.id ?? '';
-    if (roomPath.isNotEmpty) {
-      final dateMatch = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(roomPath);
-      if (dateMatch != null) {
-        return dateMatch.group(0) == tanggalHariIniIso;
-      }
-    }
-
-    final dynamic rawTs =
-        msgData['timestamp'] ?? msgData['created_at'] ?? msgData['createdAt'];
-    if (rawTs is Timestamp) {
-      return _formatDateIso(rawTs.toDate()) == tanggalHariIniIso;
-    }
-
-    return true;
-  }
-
-  bool _isPesanMilikDokter(DocumentSnapshot doc) {
-    final String docId = doctorId.trim();
-    if (docId.isEmpty) return false;
-
-    final data = doc.data() as BerandaMap? ?? {};
-    final String fieldDoctorId =
-    (data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
-    if (fieldDoctorId.isNotEmpty) {
-      return fieldDoctorId == docId;
-    }
-
-    final String roomPath = doc.reference.parent.parent?.id ?? '';
-    if (roomPath.isEmpty || !roomPath.contains('_')) return true;
-    return roomPath.split('_').contains(docId);
-  }
-
-  String _namaHari(int weekday) {
-    const hariMap = {
-      1: 'Senin',
-      2: 'Selasa',
-      3: 'Rabu',
-      4: 'Kamis',
-      5: 'Jumat',
-      6: 'Sabtu',
-      7: 'Minggu',
-    };
-    return hariMap[weekday] ?? 'Senin';
-  }
-
-  String _formatDateIso(DateTime date) {
-    final y = date.year.toString().padLeft(4, '0');
-    final m = date.month.toString().padLeft(2, '0');
-    final d = date.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
-  String _formatTanggalIndonesia(DateTime date) {
-    const bulanList = [
-      '',
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'Mei',
-      'Jun',
-      'Jul',
-      'Agu',
-      'Sep',
-      'Okt',
-      'Nov',
-      'Des',
-    ];
-    return '${_namaHari(date.weekday)}, ${date.day} ${bulanList[date.month]} ${date.year}';
-  }
-
-  /// Mengecek shift yang sedang berlangsung saat ini, termasuk shift malam
-  /// dari kemarin (misal Sabtu 23.00 - Minggu 07.00) saat pukul 00.00 - 06.59.
-  BerandaMap? _getOngoingNightOrTodayShift(BerandaMap jadwalShift) {
-    final now = DateTime.now();
-    final int jamSekarang = now.hour;
-
-    // 1. Cek shift malam kemarin yang masih berjalan lewat tengah malam
-    if (jamSekarang < 7) {
-      final kemarin = now.subtract(const Duration(days: 1));
-      final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
-      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
-        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-        if (mulai > selesai && jamSekarang < selesai) {
-          return shiftKemarin;
-        }
-      }
-    }
-
-    // 2. Cek shift hari ini yang aktif
-    final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      return shiftHariIni;
-    }
-
-    return null;
-  }
-
-  bool _cekSedangPraktik(BerandaMap jadwalShift) {
-    final now = DateTime.now();
-    final int jamSekarang = now.hour;
-
-    if (jamSekarang < 7) {
-      final kemarin = now.subtract(const Duration(days: 1));
-      final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin] as BerandaMap?;
-      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
-        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-        if (mulai > selesai && jamSekarang < selesai) return true;
-      }
-    }
-
-    final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni] as BerandaMap?;
-    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
-      final int mulai = (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
-      final int selesai = (shiftHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
-      if (mulai < selesai) {
-        if (jamSekarang >= mulai && jamSekarang < selesai) return true;
-      } else {
-        if (jamSekarang >= mulai || jamSekarang < selesai) return true;
-      }
-    }
-
-    return false;
-  }
-
-  String _getKodeJamShiftHariIni(BerandaMap jadwalShift) {
-    final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
-    if (activeShift != null) {
-      final int mulai = (activeShift['jamMulai'] as num?)?.toInt() ?? 7;
-      final int selesai = (activeShift['jamSelesai'] as num?)?.toInt() ?? 15;
-      return '${mulai.toString().padLeft(2, '0')}-${selesai.toString().padLeft(2, '0')}';
-    }
-    return 'OFF';
-  }
-
-  String _getSubtitelShiftHariIni(BerandaMap jadwalShift) {
-    final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
-    if (activeShift != null) {
-      return '${activeShift['namaShift'] ?? 'Shift Aktif'} • WIB';
-    }
-    return 'Hari Ini Tidak Praktik';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final DateTime sekarang = DateTime.now();
-    final String tanggalHariIniIso = _formatDateIso(sekarang);
-    final String tanggalKemarinIso =
-    _formatDateIso(sekarang.subtract(const Duration(days: 1)));
-    final String tanggalLengkap = _formatTanggalIndonesia(sekarang);
-
-    // Jika sedang shift malam dini hari (00.00 - 06.59), tanggal booking shift
-    // tercatat di tanggal hari mulainya (kemarin).
-    final List<String> activeBookingDates = sekarang.hour < 7
-        ? [tanggalHariIniIso, tanggalKemarinIso]
-        : [tanggalHariIniIso];
-
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('doctors')
-          .doc(doctorId)
-          .snapshots(),
-      builder: (context, doctorSnapshot) {
-        String namaDokter = 'dr. Spesialis';
-        String spesialisasi = 'Dokter Spesialis Penyakit Dalam';
-        bool sedangPraktik = false;
-        BerandaMap jadwalShift = {};
-        String? doctorRawPhoto;
-
-        if (doctorSnapshot.hasData && doctorSnapshot.data!.exists) {
-          final docData = doctorSnapshot.data!.data() as BerandaMap;
-          namaDokter = docData['nama'] ?? namaDokter;
-          spesialisasi = docData['spesialis'] ?? spesialisasi;
-          jadwalShift = (docData['jadwal_shift'] as BerandaMap?) ?? {};
-          sedangPraktik = _cekSedangPraktik(jadwalShift);
-          doctorRawPhoto = extractRawPhotoData(docData);
-        }
-
-        final String kodeJamShift = _getKodeJamShiftHariIni(jadwalShift);
-        final String subtitelShift = _getSubtitelShiftHariIni(jadwalShift);
-
-        return StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('consultation_bookings')
-              .where('doctor_id', isEqualTo: doctorId)
-              .where('booking_date', whereIn: activeBookingDates)
-              .snapshots(),
-          builder: (context, bookingSnapshot) {
-            final bookingDocs = bookingSnapshot.data?.docs ?? [];
-            final int totalKonsulHariIni = bookingDocs.length;
-
-            return StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collectionGroup('messages')
-                  .snapshots(),
-              builder: (context, messageSnapshot) {
-                int totalPdfSkriningHariIni = 0;
-
-                if (messageSnapshot.hasData) {
-                  for (final doc in messageSnapshot.data!.docs) {
-                    if (!_isPesanMilikDokter(doc)) continue;
-                    final msgData = doc.data() as BerandaMap;
-                    if (_isDokumenPdfSkriningData(msgData) &&
-                        (_isDokumenHariIni(doc, msgData, tanggalHariIniIso) ||
-                            (sekarang.hour < 7 &&
-                                _isDokumenHariIni(
-                                    doc, msgData, tanggalKemarinIso)))) {
-                      totalPdfSkriningHariIni++;
-                    }
-                  }
-                }
-
-                return SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.only(
-                            top: 50.0, left: 20.0, right: 20.0, bottom: 32.0),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Color(0xFF4338CA),
-                              Color(0xFF6366F1),
-                              Color(0xFF818CF8),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.only(
-                            bottomLeft: Radius.circular(32),
-                            bottomRight: Radius.circular(32),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.1),
-                                            blurRadius: 8,
-                                          ),
-                                        ],
-                                      ),
-                                      child: buildUniversalCircleAvatar(
-                                        rawPhoto: doctorRawPhoto,
-                                        fallbackLabel: namaDokter,
-                                        radius: 22,
-                                        backgroundColor:
-                                        const Color(0xFFEEF2FF),
-                                        accentColor: const Color(0xFF6366F1),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Column(
-                                      crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Selamat Datang,',
-                                          style: TextStyle(
-                                            color: Color(0xFFE0E7FF),
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        SizedBox(
-                                          width: MediaQuery.of(context)
-                                              .size
-                                              .width *
-                                              0.55,
-                                          child: Text(
-                                            namaDokter,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w900,
-                                              letterSpacing: 0.2,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.15),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: IconButton(
-                                        onPressed: onNotificationTap,
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.all(8),
-                                        icon: const Icon(
-                                          Icons.notifications_active_rounded,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ),
-                                    if (hasUnreadNotif)
-                                      Positioned(
-                                        top: 5,
-                                        right: 5,
-                                        child: Container(
-                                          width: 10,
-                                          height: 10,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFEF4444),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: Colors.white,
-                                              width: 1.5,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 5),
-                                    decoration: BoxDecoration(
-                                      color:
-                                      Colors.white.withValues(alpha: 0.2),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.verified_rounded,
-                                            color: Colors.amberAccent,
-                                            size: 13),
-                                        const SizedBox(width: 5),
-                                        Flexible(
-                                          child: Text(
-                                            spesialisasi,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: sedangPraktik
-                                        ? const Color(0xFF059669)
-                                        : const Color(0xFF475569),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        sedangPraktik
-                                            ? Icons.access_time_rounded
-                                            : Icons.bedtime_rounded,
-                                        color: Colors.white,
-                                        size: 12,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        sedangPraktik
-                                            ? 'Siap Praktik'
-                                            : 'Di Luar Jam Shift',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.08),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF6366F1)
-                                      .withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: const Icon(Icons.event_note_rounded,
-                                    color: Color(0xFF818CF8), size: 26),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        const Text(
-                                          'Ringkasan Praktik',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w900,
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.12),
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                          child: Text(
-                                            tanggalLengkap,
-                                            style: const TextStyle(
-                                              color: Color(0xFFC7D2FE),
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      totalKonsulHariIni > 0
-                                          ? 'Terdapat $totalKonsulHariIni jadwal konsultasi pasien aktif dan $totalPdfSkriningHariIni laporan PDF masuk.'
-                                          : 'Belum ada jadwal pasien masuk hari ini. Terdapat $totalPdfSkriningHariIni laporan PDF skrining hari ini.',
-                                      style: const TextStyle(
-                                        color: Color(0xFF94A3B8),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
-                                        height: 1.35,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Menu Utama & Layanan',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            GridView.count(
-                              crossAxisCount: 2,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: 12,
-                              crossAxisSpacing: 12,
-                              childAspectRatio: 1.32,
-                              children: [
-                                GestureDetector(
-                                  onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 2;
-                                      });
-                                    }
-                                  },
-                                  child: _buildMetricCard(
-                                    icon: Icons.chat_bubble_rounded,
-                                    primaryColor: const Color(0xFF6366F1),
-                                    bgCardColor: const Color(0xFFEEF2FF),
-                                    metricValue: '$totalKonsulHariIni',
-                                    title: 'Konsultasi Aktif',
-                                    subtitle: totalKonsulHariIni > 0
-                                        ? '$totalKonsulHariIni Pasien Aktif'
-                                        : 'Belum Ada Antrean',
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 1;
-                                      });
-                                    }
-                                  },
-                                  child: _buildMetricCard(
-                                    icon: Icons.picture_as_pdf_rounded,
-                                    primaryColor: const Color(0xFF8B5CF6),
-                                    bgCardColor: const Color(0xFFF3E8FF),
-                                    metricValue: '$totalPdfSkriningHariIni',
-                                    title: 'Verifikasi Medis',
-                                    subtitle: totalPdfSkriningHariIni > 0
-                                        ? '$totalPdfSkriningHariIni PDF Hari Ini'
-                                        : 'Belum Ada PDF Hari Ini',
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () {
-                                    final berandaState =
-                                    context.findAncestorStateOfType<
-                                        DokterBerandaPageState>();
-                                    if (berandaState != null) {
-                                      berandaState.setState(() {
-                                        berandaState.currentIndex = 3;
-                                      });
-                                    }
-                                  },
-                                  child: _buildMetricCard(
-                                    icon: Icons.local_hospital_rounded,
-                                    primaryColor: const Color(0xFF0EA5E9),
-                                    bgCardColor: const Color(0xFFE0F2FE),
-                                    metricValue: '3',
-                                    title: 'Fasyankes',
-                                    subtitle: '3 Fasyankes Mitra',
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            DokterJadwalPraktikPage(
-                                                doctorId: doctorId),
-                                      ),
-                                    );
-                                  },
-                                  child: _buildMetricCard(
-                                    icon: Icons.calendar_month_rounded,
-                                    primaryColor: const Color(0xFFEC4899),
-                                    bgCardColor: const Color(0xFFFCE7F3),
-                                    metricValue: kodeJamShift,
-                                    title: 'Jadwal Praktik',
-                                    subtitle: subtitelShift,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Antrean Pasien (${sekarang.day}/${sekarang.month}/${sekarang.year})',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const Text(
-                              'Live Cloud',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF6366F1),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      if (bookingDocs.isEmpty)
-                        Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 16),
-                          padding: const EdgeInsets.all(22),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Column(
-                            children: [
-                              Icon(Icons.event_busy_rounded,
-                                  size: 36, color: Colors.grey.shade400),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Belum ada pasien yang booking konsultasi hari ini.',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF64748B),
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        ListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: bookingDocs.length,
-                          itemBuilder: (context, index) {
-                            final data =
-                            bookingDocs[index].data() as BerandaMap;
-                            final namaPasien = (data['user_id'] ??
-                                data['bookedByUserId'] ??
-                                'Pasien')
-                                .toString();
-                            final jamSesi =
-                            (data['booking_time'] ?? '07.00 - 07.20')
-                                .toString();
-                            final tanggal =
-                            (data['booking_date'] ?? tanggalHariIniIso)
-                                .toString();
-
-                            return InkWell(
-                              onTap: () {
-                                final String roomId =
-                                    '${namaPasien.trim()}_${doctorId}_${tanggal}_${jamSesi.replaceAll(' ', '')}';
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => DokterRoomChatPage(
-                                      roomId: roomId,
-                                      doctorId: doctorId,
-                                      namaPasien: namaPasien.trim(),
-                                      genderAge: 'Pasien Terdaftar',
-                                      jamSesi: jamSesi,
-                                      tanggalBooking: tanggal,
-                                    ),
-                                  ),
-                                );
-                              },
-                              child: Container(
-                                margin: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 5),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(18),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color:
-                                      Colors.black.withValues(alpha: 0.03),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 3),
-                                    ),
-                                  ],
-                                  border: Border.all(
-                                      color: const Color(0xFFF1F5F9)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    _buildAntreanPasienAvatar(namaPasien),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  namaPasien,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                  TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 13.5,
-                                                    fontWeight: FontWeight.w900,
-                                                    color: Color(0xFF0F172A),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Container(
-                                                padding:
-                                                const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 3),
-                                                decoration: BoxDecoration(
-                                                  color:
-                                                  const Color(0xFFEEF2FF),
-                                                  borderRadius:
-                                                  BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                  jamSesi,
-                                                  style: const TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: Color(0xFF6366F1),
-                                                    fontWeight: FontWeight.w900,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 5),
-                                          Row(
-                                            children: [
-                                              Container(
-                                                width: 7,
-                                                height: 7,
-                                                decoration: const BoxDecoration(
-                                                  color: Colors.green,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              const Text(
-                                                'Terkonfirmasi',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: Colors.green,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                '• $tanggal',
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  color: Color(0xFF64748B),
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Icon(
-                                      Icons.arrow_forward_ios_rounded,
-                                      color: Color(0xFF94A3B8),
-                                      size: 14,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      const SizedBox(height: 24),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildMetricCard({
-    required IconData icon,
-    required Color primaryColor,
-    required Color bgCardColor,
-    required String metricValue,
-    required String title,
-    required String subtitle,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: bgCardColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: primaryColor.withValues(alpha: 0.18),
-          width: 1.2,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: primaryColor.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: primaryColor.withValues(alpha: 0.1),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Icon(icon, color: primaryColor, size: 20),
-              ),
-              Text(
-                metricValue,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
-                  letterSpacing: -0.5,
-                ),
-              ),
-            ],
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  color: Color(0xFF475569),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+DateTime? _extractDashboardTimestamp(BerandaMap data) {
+final Object? raw = data['timestamp'] ??
+data['created_at'] ??
+data['createdAt'] ??
+data['waktu'];
+if (raw is Timestamp) return raw.toDate();
+return null;
 }
+
+int _parseBookingStartMinutes(BerandaMap data) {
+final String rawSlot = (data['booking_time'] ??
+data['jam_sesi'] ??
+data['slot_waktu'] ??
+'')
+.toString()
+.trim();
+if (rawSlot.isEmpty) return 999999;
+
+final String startPart = rawSlot.split(RegExp(r'[-–—]')).first.trim();
+final match = RegExp(r'(\d{1,2})[.:](\d{2})').firstMatch(startPart);
+if (match == null) return 999999;
+
+final int hour = int.tryParse(match.group(1) ?? '') ?? 99;
+final int minute = int.tryParse(match.group(2) ?? '') ?? 99;
+return (hour * 60) + minute;
+}
+
+Widget _buildAntreanPasienAvatar(String namaPasien) {
+return CachedPatientAvatar(
+patientNameOrId: namaPasien,
+radius: 22,
+backgroundColor: const Color(0xFFEEF2FF),
+accentColor: const Color(0xFF6366F1),
+);
+}
+
+bool _isDokumenPdfSkriningData(BerandaMap msgData) {
+final bool isSummary = msgData['isScreeningSummary'] == true;
+final String messageType =
+(msgData['message_type'] ?? '').toString().toLowerCase();
+final String type = (msgData['type'] ?? '').toString().toLowerCase();
+final String fileType =
+(msgData['fileType'] ?? '').toString().toLowerCase();
+final String text =
+(msgData['text'] ?? msgData['message'] ?? '').toString().toLowerCase();
+final String fileName = (msgData['fileName'] ??
+msgData['namaFile'] ??
+msgData['pdfName'] ??
+'')
+.toString()
+.toLowerCase();
+final String fileUrl = (msgData['fileUrl'] ??
+msgData['pdfUrl'] ??
+msgData['attachmentUrl'] ??
+'')
+.toString()
+.toLowerCase();
+
+return isSummary ||
+messageType == 'screening_attachment' ||
+messageType == 'pdf' ||
+type == 'pdf' ||
+fileType == 'pdf' ||
+fileName.endsWith('.pdf') ||
+fileUrl.endsWith('.pdf') ||
+text.contains('.pdf') ||
+text.contains('hasil skrining') ||
+text.contains('screening');
+}
+
+bool _isDokumenHariIni(
+DocumentSnapshot doc,
+BerandaMap msgData,
+String tanggalHariIniIso,
+) {
+final String explicitDate = (msgData['booking_date'] ??
+msgData['tanggal'] ??
+msgData['date'] ??
+'')
+.toString()
+.trim();
+if (explicitDate.isNotEmpty) {
+return explicitDate.startsWith(tanggalHariIniIso);
+}
+
+final String roomPath = doc.reference.parent.parent?.id ?? '';
+if (roomPath.isNotEmpty) {
+final dateMatch = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(roomPath);
+if (dateMatch != null) {
+return dateMatch.group(0) == tanggalHariIniIso;
+}
+}
+
+final Object? rawTs =
+msgData['timestamp'] ?? msgData['created_at'] ?? msgData['createdAt'];
+if (rawTs is Timestamp) {
+return _formatDateIso(rawTs.toDate()) == tanggalHariIniIso;
+}
+
+return true;
+}
+
+bool _isPesanMilikDokter(DocumentSnapshot doc) {
+final String docId = doctorId.trim();
+if (docId.isEmpty) return false;
+
+final BerandaMap data = _asBerandaMap(doc.data());
+final String fieldDoctorId =
+(data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
+if (fieldDoctorId.isNotEmpty) {
+return fieldDoctorId == docId;
+}
+
+final String roomPath = doc.reference.parent.parent?.id ?? '';
+if (roomPath.isEmpty || !roomPath.contains('_')) return true;
+return roomPath.split('_').contains(docId);
+}
+
+String _namaHari(int weekday) {
+const hariMap = {
+1: 'Senin',
+2: 'Selasa',
+3: 'Rabu',
+4: 'Kamis',
+5: 'Jumat',
+6: 'Sabtu',
+7: 'Minggu',
+};
+return hariMap[weekday] ?? 'Senin';
+}
+
+String _formatDateIso(DateTime date) {
+final y = date.year.toString().padLeft(4, '0');
+final m = date.month.toString().padLeft(2, '0');
+final d = date.day.toString().padLeft(2, '0');
+return '$y-$m-$d';
+}
+
+String _formatTanggalIndonesia(DateTime date) {
+const bulanList = [
+'',
+'Jan',
+'Feb',
+'Mar',
+'Apr',
+'Mei',
+'Jun',
+'Jul',
+'Agu',
+'Sep',
+'Okt',
+'Nov',
+'Des',
+];
+return '${_namaHari(date.weekday)}, ${date.day} ${bulanList[date.month]} ${date.year}';
+}
+
+BerandaMap? _getOngoingNightOrTodayShift(BerandaMap jadwalShift) {
+final now = DateTime.now();
+final int jamSekarang = now.hour;
+
+if (jamSekarang < 7) {
+final kemarin = now.subtract(const Duration(days: 1));
+final String hariKemarin = _namaHari(kemarin.weekday);
+final Object? rawKemarin = jadwalShift[hariKemarin];
+final BerandaMap? shiftKemarin =
+rawKemarin is Map ? _asBerandaMap(rawKemarin) : null;
+if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+if (mulai > selesai && jamSekarang < selesai) {
+return shiftKemarin;
+}
+}
+}
+
+final String hariIni = _namaHari(now.weekday);
+final Object? rawHariIni = jadwalShift[hariIni];
+final BerandaMap? shiftHariIni =
+rawHariIni is Map ? _asBerandaMap(rawHariIni) : null;
+if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
+return shiftHariIni;
+}
+
+return null;
+}
+
+bool _cekSedangPraktik(BerandaMap jadwalShift) {
+final now = DateTime.now();
+final int jamSekarang = now.hour;
+
+if (jamSekarang < 7) {
+final kemarin = now.subtract(const Duration(days: 1));
+final String hariKemarin = _namaHari(kemarin.weekday);
+final Object? rawKemarin = jadwalShift[hariKemarin];
+final BerandaMap? shiftKemarin =
+rawKemarin is Map ? _asBerandaMap(rawKemarin) : null;
+if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+if (mulai > selesai && jamSekarang < selesai) return true;
+}
+}
+
+final String hariIni = _namaHari(now.weekday);
+final Object? rawHariIni = jadwalShift[hariIni];
+final BerandaMap? shiftHariIni =
+rawHariIni is Map ? _asBerandaMap(rawHariIni) : null;
+if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
+final int mulai = (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
+final int selesai = (shiftHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
+if (mulai < selesai) {
+if (jamSekarang >= mulai && jamSekarang < selesai) return true;
+} else {
+if (jamSekarang >= mulai || jamSekarang < selesai) return true;
+}
+}
+
+return false;
+}
+
+String _getKodeJamShiftHariIni(BerandaMap jadwalShift) {
+final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
+if (activeShift != null) {
+final int mulai = (activeShift['jamMulai'] as num?)?.toInt() ?? 7;
+final int selesai = (activeShift['jamSelesai'] as num?)?.toInt() ?? 15;
+return '${mulai.toString().padLeft(2, '0')}-${selesai.toString().padLeft(2, '0')}';
+}
+return 'OFF';
+}
+
+String _getSubtitelShiftHariIni(BerandaMap jadwalShift) {
+final activeShift = _getOngoingNightOrTodayShift(jadwalShift);
+if (activeShift != null) {
+return '${activeShift['namaShift'] ?? 'Shift Aktif'} • WIB';
+}
+return 'Hari Ini Tidak Praktik';
+}
+
+@override
+Widget build(BuildContext context) {
+final DateTime sekarang = DateTime.now();
+final String tanggalHariIniIso = _formatDateIso(sekarang);
+final String tanggalKemarinIso =
+_formatDateIso(sekarang.subtract(const Duration(days: 1)));
+final String tanggalLengkap = _formatTanggalIndonesia(sekarang);
+
+final List<String> activeBookingDates = sekarang.hour < 7
+? [tanggalHariIniIso, tanggalKemarinIso]
+: [tanggalHariIniIso];
+
+return StreamBuilder<DocumentSnapshot>(
+stream: FirebaseFirestore.instance
+.collection('doctors')
+.doc(doctorId)
+.snapshots(),
+builder: (context, doctorSnapshot) {
+String namaDokter = 'dr. Spesialis';
+String spesialisasi = 'Dokter Spesialis Penyakit Dalam';
+bool sedangPraktik = false;
+BerandaMap jadwalShift = <String, dynamic>{};
+String? doctorRawPhoto;
+
+if (doctorSnapshot.hasData && doctorSnapshot.data!.exists) {
+final BerandaMap docData = _asBerandaMap(doctorSnapshot.data!.data());
+namaDokter = (docData['nama'] ?? namaDokter).toString();
+spesialisasi = (docData['spesialis'] ?? spesialisasi).toString();
+jadwalShift = _asBerandaMap(docData['jadwal_shift']);
+sedangPraktik = _cekSedangPraktik(jadwalShift);
+doctorRawPhoto = extractRawPhotoData(docData);
+}
+
+final String kodeJamShift = _getKodeJamShiftHariIni(jadwalShift);
+final String subtitelShift = _getSubtitelShiftHariIni(jadwalShift);
+
+return StreamBuilder<QuerySnapshot>(
+stream: FirebaseFirestore.instance
+.collection('consultation_bookings')
+.where('doctor_id', isEqualTo: doctorId)
+.where('booking_date', whereIn: activeBookingDates)
+.snapshots(),
+builder: (context, bookingSnapshot) {
+final sortedBookings = (bookingSnapshot.data?.docs.toList() ?? [])
+..sort((a, b) {
+final BerandaMap mapA = _asBerandaMap(a.data());
+final BerandaMap mapB = _asBerandaMap(b.data());
+final int startCmp = _parseBookingStartMinutes(mapA)
+.compareTo(_parseBookingStartMinutes(mapB));
+if (startCmp != 0) return startCmp;
+final DateTime? tsA = _extractDashboardTimestamp(mapA);
+final DateTime? tsB = _extractDashboardTimestamp(mapB);
+if (tsA != null && tsB != null) return tsA.compareTo(tsB);
+return 0;
+});
+
+final int totalKonsulHariIni = sortedBookings.length;
+
+return StreamBuilder<QuerySnapshot>(
+stream: FirebaseFirestore.instance
+.collectionGroup('messages')
+.snapshots(),
+builder: (context, messageSnapshot) {
+int totalPdfSkriningHariIni = 0;
+
+if (messageSnapshot.hasData) {
+for (final doc in messageSnapshot.data!.docs) {
+if (!_isPesanMilikDokter(doc)) continue;
+final BerandaMap msgData = _asBerandaMap(doc.data());
+if (_isDokumenPdfSkriningData(msgData) &&
+(_isDokumenHariIni(doc, msgData, tanggalHariIniIso) ||
+(sekarang.hour < 7 &&
+_isDokumenHariIni(
+doc, msgData, tanggalKemarinIso)))) {
+totalPdfSkriningHariIni++;
+}
+}
+}
+
+return SingleChildScrollView(
+physics: const BouncingScrollPhysics(),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Container(
+width: double.infinity,
+padding: const EdgeInsets.only(
+top: 50.0, left: 20.0, right: 20.0, bottom: 32.0),
+decoration: const BoxDecoration(
+gradient: LinearGradient(
+colors: [
+Color(0xFF4338CA),
+Color(0xFF6366F1),
+Color(0xFF818CF8),
+],
+begin: Alignment.topLeft,
+end: Alignment.bottomRight,
+),
+borderRadius: BorderRadius.only(
+bottomLeft: Radius.circular(32),
+bottomRight: Radius.circular(32),
+),
+),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Row(
+children: [
+Container(
+padding: const EdgeInsets.all(2),
+decoration: BoxDecoration(
+color: Colors.white,
+shape: BoxShape.circle,
+boxShadow: [
+BoxShadow(
+color: Colors.black
+.withValues(alpha: 0.1),
+blurRadius: 8,
+),
+],
+),
+child: buildUniversalCircleAvatar(
+rawPhoto: doctorRawPhoto,
+fallbackLabel: namaDokter,
+radius: 22,
+backgroundColor:
+const Color(0xFFEEF2FF),
+accentColor: const Color(0xFF6366F1),
+),
+),
+const SizedBox(width: 12),
+Column(
+crossAxisAlignment:
+CrossAxisAlignment.start,
+children: [
+const Text(
+'Selamat Datang,',
+style: TextStyle(
+color: Color(0xFFE0E7FF),
+fontSize: 11.5,
+fontWeight: FontWeight.w600,
+),
+),
+const SizedBox(height: 2),
+SizedBox(
+width: MediaQuery.of(context)
+.size
+.width *
+0.55,
+child: Text(
+namaDokter,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: const TextStyle(
+color: Colors.white,
+fontSize: 16,
+fontWeight: FontWeight.w900,
+letterSpacing: 0.2,
+),
+),
+),
+],
+),
+],
+),
+Stack(
+clipBehavior: Clip.none,
+children: [
+Container(
+decoration: BoxDecoration(
+color: Colors.white
+.withValues(alpha: 0.15),
+borderRadius: BorderRadius.circular(14),
+),
+child: IconButton(
+onPressed: onNotificationTap,
+constraints: const BoxConstraints(),
+padding: const EdgeInsets.all(8),
+icon: const Icon(
+Icons.notifications_active_rounded,
+color: Colors.white,
+size: 20,
+),
+),
+),
+if (unreadNotifCount > 0)
+Positioned(
+top: -4,
+right: -4,
+child: Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 5.5,
+vertical: 2,
+),
+constraints: const BoxConstraints(
+minWidth: 19,
+minHeight: 19,
+),
+decoration: BoxDecoration(
+color: const Color(0xFFEF4444),
+borderRadius:
+BorderRadius.circular(10),
+border: Border.all(
+color: Colors.white,
+width: 1.5,
+),
+),
+child: Center(
+child: Text(
+unreadNotifCount > 99
+? '99+'
+: '$unreadNotifCount',
+style: const TextStyle(
+color: Colors.white,
+fontSize: 10,
+fontWeight: FontWeight.w900,
+height: 1.1,
+),
+),
+),
+),
+),
+],
+),
+],
+),
+const SizedBox(height: 14),
+Row(
+children: [
+Flexible(
+child: Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 10, vertical: 5),
+decoration: BoxDecoration(
+color:
+Colors.white.withValues(alpha: 0.2),
+borderRadius: BorderRadius.circular(20),
+),
+child: Row(
+mainAxisSize: MainAxisSize.min,
+children: [
+const Icon(Icons.verified_rounded,
+color: Colors.amberAccent,
+size: 13),
+const SizedBox(width: 5),
+Flexible(
+child: Text(
+spesialisasi,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: const TextStyle(
+color: Colors.white,
+fontSize: 10.5,
+fontWeight: FontWeight.w700,
+),
+),
+),
+],
+),
+),
+),
+const SizedBox(width: 8),
+Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 10, vertical: 5),
+decoration: BoxDecoration(
+color: sedangPraktik
+? const Color(0xFF059669)
+: const Color(0xFF475569),
+borderRadius: BorderRadius.circular(20),
+),
+child: Row(
+mainAxisSize: MainAxisSize.min,
+children: [
+Icon(
+sedangPraktik
+? Icons.access_time_rounded
+: Icons.bedtime_rounded,
+color: Colors.white,
+size: 12,
+),
+const SizedBox(width: 4),
+Text(
+sedangPraktik
+? 'Siap Praktik'
+: 'Di Luar Jam Shift',
+style: const TextStyle(
+color: Colors.white,
+fontSize: 10,
+fontWeight: FontWeight.w800,
+),
+),
+],
+),
+),
+],
+),
+],
+),
+),
+const SizedBox(height: 16),
+Padding(
+padding: const EdgeInsets.symmetric(horizontal: 16.0),
+child: Container(
+padding: const EdgeInsets.all(16),
+decoration: BoxDecoration(
+gradient: const LinearGradient(
+colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
+begin: Alignment.topLeft,
+end: Alignment.bottomRight,
+),
+borderRadius: BorderRadius.circular(20),
+boxShadow: [
+BoxShadow(
+color: Colors.black.withValues(alpha: 0.08),
+blurRadius: 10,
+offset: const Offset(0, 4),
+),
+],
+),
+child: Row(
+children: [
+Container(
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: const Color(0xFF6366F1)
+.withValues(alpha: 0.2),
+borderRadius: BorderRadius.circular(14),
+),
+child: const Icon(Icons.event_note_rounded,
+color: Color(0xFF818CF8), size: 26),
+),
+const SizedBox(width: 14),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Row(
+mainAxisAlignment:
+MainAxisAlignment.spaceBetween,
+children: [
+const Text(
+'Ringkasan Praktik',
+style: TextStyle(
+color: Colors.white,
+fontSize: 13.5,
+fontWeight: FontWeight.w900,
+),
+),
+Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 8, vertical: 2),
+decoration: BoxDecoration(
+color: Colors.white
+.withValues(alpha: 0.12),
+borderRadius:
+BorderRadius.circular(8),
+),
+child: Text(
+tanggalLengkap,
+style: const TextStyle(
+color: Color(0xFFC7D2FE),
+fontSize: 10,
+fontWeight: FontWeight.w700,
+),
+),
+),
+],
+),
+const SizedBox(height: 4),
+Text(
+totalKonsulHariIni > 0
+? 'Terdapat $totalKonsulHariIni jadwal konsultasi pasien aktif dan $totalPdfSkriningHariIni laporan PDF masuk.'
+: 'Belum ada jadwal pasien masuk hari ini. Terdapat $totalPdfSkriningHariIni laporan PDF skrining hari ini.',
+style: const TextStyle(
+color: Color(0xFF94A3B8),
+fontSize: 11,
+fontWeight: FontWeight.w500,
+height: 1.35,
+),
+),
+],
+),
+),
+],
+),
+),
+),
+const SizedBox(height: 18),
+Padding(
+padding: const EdgeInsets.symmetric(horizontal: 16.0),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+const Text(
+'Menu Utama & Layanan',
+style: TextStyle(
+fontSize: 15,
+fontWeight: FontWeight.w900,
+color: Color(0xFF0F172A),
+),
+),
+const SizedBox(height: 10),
+GridView.count(
+crossAxisCount: 2,
+shrinkWrap: true,
+physics: const NeverScrollableScrollPhysics(),
+mainAxisSpacing: 12,
+crossAxisSpacing: 12,
+childAspectRatio: 1.32,
+children: [
+GestureDetector(
+onTap: () => onSelectTab(2),
+child: _buildMetricCard(
+icon: Icons.chat_bubble_rounded,
+primaryColor: const Color(0xFF6366F1),
+bgCardColor: const Color(0xFFEEF2FF),
+metricValue: '$totalKonsulHariIni',
+title: 'Konsultasi Aktif',
+subtitle: totalKonsulHariIni > 0
+? '$totalKonsulHariIni Pasien Aktif'
+: 'Belum Ada Antrean',
+),
+),
+GestureDetector(
+onTap: () => onSelectTab(1),
+child: _buildMetricCard(
+icon: Icons.picture_as_pdf_rounded,
+primaryColor: const Color(0xFF8B5CF6),
+bgCardColor: const Color(0xFFF3E8FF),
+metricValue: '$totalPdfSkriningHariIni',
+title: 'Verifikasi Medis',
+subtitle: totalPdfSkriningHariIni > 0
+? '$totalPdfSkriningHariIni PDF Hari Ini'
+: 'Belum Ada PDF Hari Ini',
+),
+),
+GestureDetector(
+onTap: () => onSelectTab(3),
+child: _buildMetricCard(
+icon: Icons.local_hospital_rounded,
+primaryColor: const Color(0xFF0EA5E9),
+bgCardColor: const Color(0xFFE0F2FE),
+metricValue: '3',
+title: 'Fasyankes',
+subtitle: '3 Fasyankes Mitra',
+),
+),
+GestureDetector(
+onTap: () {
+Navigator.push(
+context,
+MaterialPageRoute(
+builder: (context) =>
+DokterJadwalPraktikPage(
+doctorId: doctorId),
+),
+);
+},
+child: _buildMetricCard(
+icon: Icons.calendar_month_rounded,
+primaryColor: const Color(0xFFEC4899),
+bgCardColor: const Color(0xFFFCE7F3),
+metricValue: kodeJamShift,
+title: 'Jadwal Praktik',
+subtitle: subtitelShift,
+),
+),
+],
+),
+],
+),
+),
+const SizedBox(height: 18),
+Padding(
+padding: const EdgeInsets.symmetric(horizontal: 16.0),
+child: Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Text(
+'Antrean Pasien (${sekarang.day}/${sekarang.month}/${sekarang.year})',
+style: const TextStyle(
+fontSize: 15,
+fontWeight: FontWeight.w900,
+color: Color(0xFF0F172A),
+),
+),
+const Text(
+'Live Cloud',
+style: TextStyle(
+fontSize: 11,
+fontWeight: FontWeight.w800,
+color: Color(0xFF6366F1),
+),
+),
+],
+),
+),
+const SizedBox(height: 10),
+if (sortedBookings.isEmpty)
+Container(
+margin: const EdgeInsets.symmetric(horizontal: 16),
+padding: const EdgeInsets.all(22),
+decoration: BoxDecoration(
+color: Colors.white,
+borderRadius: BorderRadius.circular(18),
+border: Border.all(color: const Color(0xFFE2E8F0)),
+),
+child: Column(
+children: [
+Icon(Icons.event_busy_rounded,
+size: 36, color: Colors.grey.shade400),
+const SizedBox(height: 8),
+const Text(
+'Belum ada pasien yang booking konsultasi hari ini.',
+style: TextStyle(
+fontSize: 12.5,
+fontWeight: FontWeight.w700,
+color: Color(0xFF64748B),
+),
+textAlign: TextAlign.center,
+),
+],
+),
+)
+else
+ListView.builder(
+shrinkWrap: true,
+physics: const NeverScrollableScrollPhysics(),
+itemCount: sortedBookings.length,
+itemBuilder: (context, index) {
+final BerandaMap data =
+_asBerandaMap(sortedBookings[index].data());
+final String namaPasien = (data['user_id'] ??
+data['bookedByUserId'] ??
+'Pasien')
+.toString();
+final String jamSesi =
+(data['booking_time'] ?? '07.00 - 07.20')
+.toString();
+final String tanggal =
+(data['booking_date'] ?? tanggalHariIniIso)
+.toString();
+
+return InkWell(
+onTap: () {
+final String roomId =
+'${namaPasien.trim()}_${doctorId}_${tanggal}_${jamSesi.replaceAll(' ', '')}';
+Navigator.push(
+context,
+MaterialPageRoute(
+builder: (context) => DokterRoomChatPage(
+roomId: roomId,
+doctorId: doctorId,
+namaPasien: namaPasien.trim(),
+genderAge: 'Pasien Terdaftar',
+jamSesi: jamSesi,
+tanggalBooking: tanggal,
+),
+),
+);
+},
+child: Container(
+margin: const EdgeInsets.symmetric(
+horizontal: 16, vertical: 5),
+padding: const EdgeInsets.all(14),
+decoration: BoxDecoration(
+color: Colors.white,
+borderRadius: BorderRadius.circular(18),
+boxShadow: [
+BoxShadow(
+color:
+Colors.black.withValues(alpha: 0.03),
+blurRadius: 8,
+offset: const Offset(0, 3),
+),
+],
+border: Border.all(
+color: const Color(0xFFF1F5F9)),
+),
+child: Row(
+children: [
+_buildAntreanPasienAvatar(namaPasien),
+const SizedBox(width: 14),
+Expanded(
+child: Column(
+crossAxisAlignment:
+CrossAxisAlignment.start,
+children: [
+Row(
+mainAxisAlignment:
+MainAxisAlignment.spaceBetween,
+children: [
+Expanded(
+child: Text(
+namaPasien,
+maxLines: 1,
+overflow:
+TextOverflow.ellipsis,
+style: const TextStyle(
+fontSize: 13.5,
+fontWeight: FontWeight.w900,
+color: Color(0xFF0F172A),
+),
+),
+),
+const SizedBox(width: 8),
+Container(
+padding:
+const EdgeInsets.symmetric(
+horizontal: 8,
+vertical: 3),
+decoration: BoxDecoration(
+color:
+const Color(0xFFEEF2FF),
+borderRadius:
+BorderRadius.circular(8),
+),
+child: Text(
+jamSesi,
+style: const TextStyle(
+fontSize: 10.5,
+color: Color(0xFF6366F1),
+fontWeight: FontWeight.w900,
+),
+),
+),
+],
+),
+const SizedBox(height: 5),
+Row(
+children: [
+Container(
+width: 7,
+height: 7,
+decoration: const BoxDecoration(
+color: Colors.green,
+shape: BoxShape.circle,
+),
+),
+const SizedBox(width: 6),
+const Text(
+'Terkonfirmasi',
+style: TextStyle(
+fontSize: 11,
+fontWeight: FontWeight.w800,
+color: Colors.green,
+),
+),
+const SizedBox(width: 8),
+Text(
+'• $tanggal',
+style: const TextStyle(
+fontSize: 11,
+color: Color(0xFF64748B),
+fontWeight: FontWeight.w600,
+),
+),
+],
+),
+],
+),
+),
+const SizedBox(width: 8),
+const Icon(
