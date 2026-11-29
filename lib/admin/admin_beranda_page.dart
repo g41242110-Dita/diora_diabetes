@@ -10,6 +10,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'admin_pengguna_page.dart';
 import 'admin_skrining_page.dart';
 import 'admin_artikel_page.dart';
+import 'admin_notifikasi_page.dart';
 
 class AdminBerandaPage extends StatefulWidget {
   final VoidCallback? onNavigateToPengguna;
@@ -96,6 +97,15 @@ class _AdminBerandaPageState extends State<AdminBerandaPage> {
     }
   }
 
+  Future<void> _openNotifikasi() async {
+    _resetFilterToAll();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AdminNotifikasiPage()),
+    );
+    _resetFilterToAll();
+  }
+
   Future<void> _openPengguna() async {
     _resetFilterToAll();
     if (widget.onNavigateToPengguna != null) {
@@ -135,6 +145,21 @@ class _AdminBerandaPageState extends State<AdminBerandaPage> {
       );
       _resetFilterToAll();
     }
+  }
+
+  bool _isAdminNotification(Map<String, dynamic> data, String? currentUid) {
+    final targetRole =
+    (data['targetRole'] ?? data['role'] ?? '').toString().toLowerCase();
+    final recipientId =
+    (data['recipientId'] ?? data['userId'] ?? '').toString();
+
+    if (targetRole == 'admin') return true;
+    if (currentUid != null &&
+        currentUid.isNotEmpty &&
+        recipientId == currentUid) {
+      return true;
+    }
+    return false;
   }
 
   /// Pengecekan status positif/negatif yang akurat berdasarkan field `hasilPrediksi`
@@ -605,6 +630,8 @@ class _AdminBerandaPageState extends State<AdminBerandaPage> {
                             ],
                           ),
                         ),
+                        const SizedBox(width: 10),
+                        _buildNotificationBellButton(user?.uid),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -649,6 +676,82 @@ class _AdminBerandaPageState extends State<AdminBerandaPage> {
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildNotificationBellButton(String? currentUid) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('notifications').snapshots(),
+      builder: (context, snapshot) {
+        int unreadCount = 0;
+        if (snapshot.hasData) {
+          unreadCount = snapshot.data!.docs.where((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            if (!_isAdminNotification(data, currentUid)) return false;
+            final isRead = data['isRead'] == true || data['read'] == true;
+            return !isRead;
+          }).length;
+        }
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: _openNotifikasi,
+            borderRadius: BorderRadius.circular(24),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.notifications_none_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+                if (unreadCount > 0)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5.5, vertical: 2),
+                      constraints: const BoxConstraints(
+                        minWidth: 19,
+                        minHeight: 19,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE11D48),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: Center(
+                        child: Text(
+                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         );
       },
     );
