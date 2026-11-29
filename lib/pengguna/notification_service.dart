@@ -27,6 +27,7 @@ class NotificationService {
   StreamSubscription<QuerySnapshot>? _userNotifSubscription;
   final Set<String> _notifiedDocIds = {};
   bool _isFirstLoad = true;
+  String? _pendingPayload;
 
   Future<void> initNotification() async {
     tz_data.initializeTimeZones();
@@ -51,8 +52,37 @@ class NotificationService {
         AndroidFlutterLocalNotificationsPlugin>();
     if (androidImplementation != null) {
       await androidImplementation.requestNotificationsPermission();
-      await androidImplementation.requestExactAlarmsPermission();
     }
+
+    final launchDetails =
+    await _flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
+    if (launchDetails?.didNotificationLaunchApp == true) {
+      final String? initialPayload =
+          launchDetails?.notificationResponse?.payload;
+      if (initialPayload != null && initialPayload.isNotEmpty) {
+        _pendingPayload = initialPayload;
+        _flushPendingNavigation();
+      }
+    }
+  }
+
+  void _flushPendingNavigation() {
+    final String? payload = _pendingPayload;
+    if (payload == null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final navigator = appNavigatorKey.currentState;
+      if (navigator != null) {
+        _pendingPayload = null;
+        _navigateByPayload(payload);
+      } else {
+        Future.delayed(const Duration(milliseconds: 250), () {
+          if (_pendingPayload != null) {
+            _flushPendingNavigation();
+          }
+        });
+      }
+    });
   }
 
   Future<bool> isNotifAplikasiEnabled() async {
@@ -79,10 +109,13 @@ class NotificationService {
     return combined.contains('artikel') || combined.contains('tips');
   }
 
-  void _handleNotificationTap(NotificationResponse response) {
-    final String payload = response.payload ?? 'notifikasi';
+  void _navigateByPayload(String payload) {
     final navigator = appNavigatorKey.currentState;
-    if (navigator == null) return;
+    if (navigator == null) {
+      _pendingPayload = payload;
+      _flushPendingNavigation();
+      return;
+    }
 
     if (payload == 'artikel') {
       navigator.push(
@@ -98,6 +131,11 @@ class NotificationService {
         builder: (_) => const NotifikasiPage(),
       ),
     );
+  }
+
+  void _handleNotificationTap(NotificationResponse response) {
+    final String payload = response.payload ?? 'notifikasi';
+    _navigateByPayload(payload);
   }
 
   void startUserNotificationListener() {
@@ -140,7 +178,8 @@ class NotificationService {
               final String title =
               (data['title'] ?? 'Pemberitahuan').toString();
               final String body = (data['body'] ?? '').toString();
-              final bool isArticle = _isArticleOrTipsNotification(title, body);
+              final bool isArticle =
+              _isArticleOrTipsNotification(title, body);
               final String payload = isArticle ? 'artikel' : 'notifikasi';
               final int notifId = doc.id.hashCode.abs() % 2147483647;
 
