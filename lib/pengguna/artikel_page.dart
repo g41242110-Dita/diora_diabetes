@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'detail_artikel_page.dart';
 
@@ -22,6 +23,7 @@ class _ArtikelPageState extends State<ArtikelPage>
     with TickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  bool _onlySavedFilter = false;
 
   late final AnimationController _bgAnimController;
   late final AnimationController _waveLoopController;
@@ -80,6 +82,10 @@ class _ArtikelPageState extends State<ArtikelPage>
     _pulseController.dispose();
     _headerEntryController.dispose();
     super.dispose();
+  }
+
+  String _normalizeKey(String raw) {
+    return raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
   }
 
   String _cleanSnippet(String rawContent) {
@@ -150,6 +156,29 @@ class _ArtikelPageState extends State<ArtikelPage>
       errorBuilder: (context, error, stackTrace) =>
           placeholder(icon: Icons.image_not_supported_rounded),
     );
+  }
+
+  Stream<Set<String>> _savedArticleKeysStream() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      return Stream.value(<String>{});
+    }
+
+    return FirebaseFirestore.instance
+        .collection('saved_articles')
+        .where('userId', isEqualTo: user.uid)
+        .snapshots()
+        .map((snap) {
+      final keys = <String>{};
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final articleId = (data['articleId'] ?? '').toString();
+        final title = (data['title'] ?? '').toString();
+        if (articleId.isNotEmpty) keys.add(_normalizeKey(articleId));
+        if (title.isNotEmpty) keys.add(_normalizeKey(title));
+      }
+      return keys;
+    });
   }
 
   @override
@@ -245,7 +274,6 @@ class _ArtikelPageState extends State<ArtikelPage>
               );
             },
           ),
-
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -256,137 +284,154 @@ class _ArtikelPageState extends State<ArtikelPage>
                   child: _buildWaveHeader(topPadding),
                 ),
               ),
-
               Expanded(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('articles')
-                      .orderBy('created_at', descending: true)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: Color(0xFF5B4AF4),
-                          strokeWidth: 2.6,
-                        ),
-                      );
-                    }
+                child: StreamBuilder<Set<String>>(
+                  stream: _savedArticleKeysStream(),
+                  builder: (context, savedSnap) {
+                    final savedKeys = savedSnap.data ?? <String>{};
 
-                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                      return const Center(
-                        child: Text(
-                          'Belum ada artikel tersedia.',
-                          style: TextStyle(
-                            color: Color(0xFF64748B),
-                            fontSize: 13.5,
-                          ),
-                        ),
-                      );
-                    }
-
-                    final query = _searchQuery.trim().toLowerCase();
-                    final filteredArticles = snapshot.data!.docs.where((doc) {
-                      final data = doc.data() as Map<String, dynamic>;
-                      final title =
-                      (data['title'] ?? '').toString().toLowerCase();
-                      final content =
-                      (data['content'] ?? '').toString().toLowerCase();
-                      return query.isEmpty ||
-                          title.contains(query) ||
-                          content.contains(query);
-                    }).toList();
-
-                    if (filteredArticles.isEmpty) {
-                      return Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(18),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.92),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFFC7D2FE),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.search_off_rounded,
-                                size: 34,
-                                color: Color(0xFF5B4AF4),
-                              ),
+                    return StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('articles')
+                          .orderBy('created_at', descending: true)
+                          .snapshots(),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: Color(0xFF5B4AF4),
+                              strokeWidth: 2.6,
                             ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Artikel tidak ditemukan',
+                          );
+                        }
+
+                        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                          return const Center(
+                            child: Text(
+                              'Belum ada artikel tersedia.',
                               style: TextStyle(
-                                color: Color(0xFF475569),
+                                color: Color(0xFF64748B),
                                 fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        ),
-                      );
-                    }
+                          );
+                        }
 
-                    return ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(18, 2, 18, 24),
-                      itemCount: filteredArticles.length,
-                      itemBuilder: (context, index) {
-                        final data = filteredArticles[index].data()
-                        as Map<String, dynamic>;
-                        final title = (data['title'] ?? '').toString();
-                        final content = (data['content'] ?? '').toString();
-                        final imageUrl =
-                        (data['thumbnail'] ?? data['imageUrl'] ?? '')
-                            .toString();
-                        final inlineImages = data['inline_images'];
+                        final query = _searchQuery.trim().toLowerCase();
+                        final filteredArticles = snapshot.data!.docs.where((doc) {
+                          final data = doc.data() as Map<String, dynamic>;
+                          final title = (data['title'] ?? '').toString();
+                          final content = (data['content'] ?? '').toString();
+                          final isSaved = savedKeys.contains(_normalizeKey(title));
 
-                        return _AnimatedArticleCard(
-                          index: index,
-                          title: title,
-                          snippet: _cleanSnippet(content),
-                          imageWidget: _buildBannerImage(imageUrl),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              PageRouteBuilder(
-                                transitionDuration:
-                                const Duration(milliseconds: 320),
-                                reverseTransitionDuration:
-                                const Duration(milliseconds: 260),
-                                pageBuilder: (context, animation, _) =>
-                                    DetailArtikelPage(
-                                      title: title,
-                                      content: content,
-                                      imageUrl: imageUrl,
-                                      inlineImages: inlineImages,
+                          final matchesQuery = query.isEmpty ||
+                              title.toLowerCase().contains(query) ||
+                              content.toLowerCase().contains(query);
+                          final matchesSaved = !_onlySavedFilter || isSaved;
+
+                          return matchesQuery && matchesSaved;
+                        }).toList();
+
+                        if (filteredArticles.isEmpty) {
+                          return Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.92),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: const Color(0xFFC7D2FE),
                                     ),
-                                transitionsBuilder: (
-                                    context,
-                                    animation,
-                                    secondaryAnimation,
-                                    child,
-                                    ) {
-                                  final curved = CurvedAnimation(
-                                    parent: animation,
-                                    curve: Curves.easeOutCubic,
-                                  );
-                                  return FadeTransition(
-                                    opacity: curved,
-                                    child: SlideTransition(
-                                      position: Tween<Offset>(
-                                        begin: const Offset(0.06, 0),
-                                        end: Offset.zero,
-                                      ).animate(curved),
-                                      child: child,
-                                    ),
-                                  );
-                                },
-                              ),
+                                  ),
+                                  child: Icon(
+                                    _onlySavedFilter
+                                        ? Icons.bookmark_remove_rounded
+                                        : Icons.search_off_rounded,
+                                    size: 34,
+                                    color: const Color(0xFF5B4AF4),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _onlySavedFilter
+                                      ? 'Belum ada artikel tersimpan'
+                                      : 'Artikel tidak ditemukan',
+                                  style: const TextStyle(
+                                    color: Color(0xFF475569),
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        return ListView.builder(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(18, 2, 18, 24),
+                          itemCount: filteredArticles.length,
+                          itemBuilder: (context, index) {
+                            final data = filteredArticles[index].data()
+                            as Map<String, dynamic>;
+                            final title = (data['title'] ?? '').toString();
+                            final content = (data['content'] ?? '').toString();
+                            final imageUrl =
+                            (data['thumbnail'] ?? data['imageUrl'] ?? '')
+                                .toString();
+                            final inlineImages = data['inline_images'];
+                            final isSaved =
+                            savedKeys.contains(_normalizeKey(title));
+
+                            return _AnimatedArticleCard(
+                              index: index,
+                              title: title,
+                              snippet: _cleanSnippet(content),
+                              imageWidget: _buildBannerImage(imageUrl),
+                              isSaved: isSaved,
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  PageRouteBuilder(
+                                    transitionDuration:
+                                    const Duration(milliseconds: 320),
+                                    reverseTransitionDuration:
+                                    const Duration(milliseconds: 260),
+                                    pageBuilder: (context, animation, _) =>
+                                        DetailArtikelPage(
+                                          title: title,
+                                          content: content,
+                                          imageUrl: imageUrl,
+                                          inlineImages: inlineImages,
+                                        ),
+                                    transitionsBuilder: (
+                                        context,
+                                        animation,
+                                        secondaryAnimation,
+                                        child,
+                                        ) {
+                                      final curved = CurvedAnimation(
+                                        parent: animation,
+                                        curve: Curves.easeOutCubic,
+                                      );
+                                      return FadeTransition(
+                                        opacity: curved,
+                                        child: SlideTransition(
+                                          position: Tween<Offset>(
+                                            begin: const Offset(0.06, 0),
+                                            end: Offset.zero,
+                                          ).animate(curved),
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                );
+                              },
                             );
                           },
                         );
@@ -514,20 +559,35 @@ class _ArtikelPageState extends State<ArtikelPage>
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
+                            color: _onlySavedFilter
+                                ? Colors.white
+                                : Colors.white.withValues(alpha: 0.16),
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: Colors.white.withValues(alpha: 0.26),
                             ),
                           ),
-                          child: ScaleTransition(
-                            scale: Tween<double>(begin: 0.90, end: 1.14)
-                                .animate(_pulseController),
-                            child: const Icon(
-                              Icons.menu_book_rounded,
-                              size: 18,
-                              color: Colors.white,
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            tooltip: 'Filter Artikel Tersimpan',
+                            icon: ScaleTransition(
+                              scale: Tween<double>(begin: 0.90, end: 1.14)
+                                  .animate(_pulseController),
+                              child: Icon(
+                                _onlySavedFilter
+                                    ? Icons.bookmark_rounded
+                                    : Icons.bookmark_border_rounded,
+                                size: 18,
+                                color: _onlySavedFilter
+                                    ? const Color(0xFF5B4AF4)
+                                    : Colors.white,
+                              ),
                             ),
+                            onPressed: () {
+                              setState(() {
+                                _onlySavedFilter = !_onlySavedFilter;
+                              });
+                            },
                           ),
                         ),
                       ],
@@ -616,6 +676,7 @@ class _AnimatedArticleCard extends StatefulWidget {
   final String title;
   final String snippet;
   final Widget imageWidget;
+  final bool isSaved;
   final VoidCallback onTap;
 
   const _AnimatedArticleCard({
@@ -623,6 +684,7 @@ class _AnimatedArticleCard extends StatefulWidget {
     required this.title,
     required this.snippet,
     required this.imageWidget,
+    required this.isSaved,
     required this.onTap,
   });
 
@@ -755,6 +817,43 @@ class _AnimatedArticleCardState extends State<_AnimatedArticleCard>
                                 ),
                               ),
                             ),
+                            if (widget.isSaved)
+                              Positioned(
+                                top: 10,
+                                right: 10,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        Color(0xFF5B4AF4),
+                                        Color(0xFF388BFF),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.8),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFF0F172A)
+                                            .withValues(alpha: 0.25),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.bookmark_rounded,
+                                    size: 14,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -764,7 +863,51 @@ class _AnimatedArticleCardState extends State<_AnimatedArticleCard>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // JUDUL DENGAN LATAR WARNA LEBIH TRANSPARAN
+                          if (widget.isSaved)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    const Color(0xFF5B4AF4)
+                                        .withValues(alpha: 0.16),
+                                    const Color(0xFF388BFF)
+                                        .withValues(alpha: 0.14),
+                                  ],
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: const Color(0xFF5B4AF4)
+                                      .withValues(alpha: 0.30),
+                                  width: 0.9,
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.bookmark_added_rounded,
+                                    size: 11.5,
+                                    color: Color(0xFF4F37E8),
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Artikel ini sudah disimpan',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF3B28CC),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           Container(
                             width: double.infinity,
                             padding: const EdgeInsets.symmetric(
