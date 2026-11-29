@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 // ==========================================
 // 1. HALAMAN HUBUNGI KAMI
@@ -161,10 +163,10 @@ class HubungiKamiPage extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            Expanded(
+                            const Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
-                                children: const [
+                                children: [
                                   Text(
                                     'Jam Operasional',
                                     style: TextStyle(
@@ -203,10 +205,10 @@ class HubungiKamiPage extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            Expanded(
+                            const Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
-                                children: const [
+                                children: [
                                   Text(
                                     'Alamat',
                                     style: TextStyle(
@@ -302,6 +304,7 @@ class _KritikDanSaranPageState extends State<KritikDanSaranPage> {
   final TextEditingController _kategoriController = TextEditingController();
   final TextEditingController _pesanController = TextEditingController();
   bool _showSuccessAlert = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -310,10 +313,111 @@ class _KritikDanSaranPageState extends State<KritikDanSaranPage> {
     super.dispose();
   }
 
-  void _kirimMasukkan() {
+  Future<void> _kirimMasukkan() async {
+    if (_isSubmitting) return;
+
+    final kategori = _kategoriController.text.trim();
+    final pesan = _pesanController.text.trim();
+
+    if (pesan.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Silakan tulis kritik atau saran terlebih dahulu.'),
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+      return;
+    }
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sesi login tidak ditemukan, silakan masuk ulang.'),
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+      return;
+    }
+
     setState(() {
-      _showSuccessAlert = true;
+      _isSubmitting = true;
+      _showSuccessAlert = false;
     });
+
+    try {
+      final uid = user.uid;
+      final email = user.email ?? '';
+      String namaUser = (user.displayName?.trim().isNotEmpty == true)
+          ? user.displayName!.trim()
+          : (email.contains('@') ? email.split('@').first : 'Pengguna');
+
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+      final docData = userDoc.data();
+      final namaDoc = (docData?['nama'] ?? '').toString().trim();
+      if (namaDoc.isNotEmpty) {
+        namaUser = namaDoc;
+      }
+
+      final firestore = FirebaseFirestore.instance;
+      final feedbackRef = firestore.collection('feedback').doc();
+      final notifRef =
+      firestore.collection('notifications').doc('feedback_${feedbackRef.id}');
+
+      final shortPesan =
+      pesan.length > 60 ? '${pesan.substring(0, 60)}...' : pesan;
+      final kategoriText = kategori.isNotEmpty ? ' [$kategori]' : '';
+
+      // WriteBatch menjamin kedua dokumen (feedback & notifications) tersimpan bersamaan
+      final batch = firestore.batch();
+
+      batch.set(feedbackRef, {
+        'userId': uid,
+        'userEmail': email,
+        'namaUser': namaUser,
+        'rating': _selectedRating,
+        'kategori': kategori,
+        'pesan': pesan,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      batch.set(notifRef, {
+        'targetRole': 'admin',
+        'type': 'feedback',
+        'sourceDocId': feedbackRef.id,
+        'title': 'Kritik & Saran Baru',
+        'body': '$namaUser$kategoriText: "$shortPesan"',
+        'initialTabIndex': 1,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      await batch.commit();
+
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _showSuccessAlert = true;
+        _selectedRating = 0;
+      });
+      _kategoriController.clear();
+      _pesanController.clear();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengirim masukkan: $e'),
+          backgroundColor: const Color(0xFFE11D48),
+        ),
+      );
+    }
   }
 
   @override
@@ -595,8 +699,17 @@ class _KritikDanSaranPageState extends State<KritikDanSaranPage> {
                   ),
                   elevation: 0,
                 ),
-                onPressed: _kirimMasukkan,
-                child: const Text(
+                onPressed: _isSubmitting ? null : _kirimMasukkan,
+                child: _isSubmitting
+                    ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2.2,
+                  ),
+                )
+                    : const Text(
                   'Kirim Masukkan',
                   style: TextStyle(
                     fontSize: 14,
