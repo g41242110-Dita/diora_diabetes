@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -107,6 +108,14 @@ class _HasilSkriningPageState extends State<HasilSkriningPage>
     super.dispose();
   }
 
+  DateTime? _extractScreeningDateTime(Map<String, dynamic> data) {
+    final raw = data['waktuSkrining'] ?? data['timestamp'] ?? data['created_at'];
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is String) return DateTime.tryParse(raw);
+    return null;
+  }
+
   Future<void> _fetchLatestFromFirestore() async {
     setState(() {
       _isLoadingFirestore = true;
@@ -120,23 +129,58 @@ class _HasilSkriningPageState extends State<HasilSkriningPage>
             .get();
         if (docSnap.exists) {
           _populateDataFromDoc(docSnap.data() as Map<String, dynamic>);
-          setState(() {
-            _isLoadingFirestore = false;
-          });
+          if (mounted) {
+            setState(() {
+              _isLoadingFirestore = false;
+            });
+          }
           return;
         }
       }
 
-      var query = await FirebaseFirestore.instance
+      final authUser = FirebaseAuth.instance.currentUser;
+      final String? uid = authUser?.uid.trim();
+      final String? email = authUser?.email?.trim().toLowerCase();
+
+      final queryAll = await FirebaseFirestore.instance
           .collection('screening_results')
-          .orderBy('waktuSkrining', descending: true)
-          .limit(1)
           .get();
 
-      if (query.docs.isNotEmpty) {
-        var data = query.docs.first.data();
-        _docId = query.docs.first.id;
-        _populateDataFromDoc(data);
+      if (queryAll.docs.isNotEmpty) {
+        final byAccount = queryAll.docs.where((doc) {
+          final data = doc.data();
+          final docUid =
+          (data['userId'] ?? data['user_id'] ?? '').toString().trim();
+          final docEmail = (data['email'] ?? '').toString().trim().toLowerCase();
+
+          if (uid != null && uid.isNotEmpty && docUid == uid) {
+            return true;
+          }
+          if (email != null && email.isNotEmpty && docEmail == email) {
+            return true;
+          }
+          return false;
+        }).toList();
+
+        var candidateDocs = byAccount;
+        if (candidateDocs.isEmpty) {
+          candidateDocs = queryAll.docs.toList();
+        }
+
+        candidateDocs.sort((a, b) {
+          final dtA = _extractScreeningDateTime(a.data());
+          final dtB = _extractScreeningDateTime(b.data());
+          if (dtA != null && dtB != null) {
+            return dtB.compareTo(dtA);
+          }
+          if (dtA != null) return -1;
+          if (dtB != null) return 1;
+          return 0;
+        });
+
+        final latestDoc = candidateDocs.first;
+        _docId = latestDoc.id;
+        _populateDataFromDoc(latestDoc.data());
       }
     } catch (e) {
       debugPrint("Gagal load Firestore: $e");
@@ -151,67 +195,94 @@ class _HasilSkriningPageState extends State<HasilSkriningPage>
 
   void _populateDataFromDoc(Map<String, dynamic> data) {
     _nama = (data['nama'] ?? 'Pengguna').toString();
-    _umur = (data['umur'] ?? '22').toString();
-    _jenisKelamin = (data['jenisKelamin'] ?? 'Perempuan').toString();
-    String hasilStr = (data['hasilPrediksi'] ?? '').toString();
-    _isPositif = hasilStr == 'Positif Diabetes';
+    _umur = (data['umur'] ?? data['usia'] ?? '22').toString();
+    _jenisKelamin =
+        (data['jenisKelamin'] ?? data['gender'] ?? 'Perempuan').toString();
+    final String hasilStr = (data['hasilPrediksi'] ??
+        data['hasilprediksi'] ??
+        data['hasillprediksi'] ??
+        data['statusEvaluasi'] ??
+        '')
+        .toString();
+    _isPositif =
+        hasilStr == 'Positif Diabetes' || hasilStr.toLowerCase().contains('tinggi');
+
+    bool readBool(List<String> keys) {
+      for (final k in keys) {
+        if (data.containsKey(k)) {
+          return data[k] == true;
+        }
+      }
+      return false;
+    }
 
     _finalTableData = [
       {
         'q': 'Apakah Anda sering merasa haus berlebihan (Polidipsia)?',
-        'a': data['seringHausBerlebihan'] == true ? 'Ya' : 'Tidak'
+        'a': readBool(['seringHausBerlebihan', 'seringHaus']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?',
-        'a': data['seringBAKMalamHari'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda sering buang air kecil terutama di malam hari (Poliuria)?',
+        'a': readBool(['seringBAKMalamHari', 'seringBAK']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?',
-        'a': data['cepatLapar'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda sering merasa cepat lapar meski sudah makan (Polifagia)?',
+        'a': readBool(['cepatLapar', 'seringLapar']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?',
-        'a': data['penurunanBeratBadan'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda mengalami penurunan berat badan drastis tanpa alasan jelas?',
+        'a': readBool(['penurunanBeratBadan', 'turunBeratBadan'])
+            ? 'Ya'
+            : 'Tidak'
       },
       {
         'q': 'Apakah Anda sering merasa lelah, lemas, dan kurang berenergi?',
-        'a': data['lemasKurangBerenergi'] == true ? 'Ya' : 'Tidak'
+        'a': readBool(['lemasKurangBerenergi', 'seringLemas']) ? 'Ya' : 'Tidak'
       },
       {
         'q': 'Apakah penglihatan Anda sering kabur atau berbayang?',
-        'a': data['penglihatanKabur'] == true ? 'Ya' : 'Tidak'
+        'a': readBool(['penglihatanKabur']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?',
-        'a': data['lukaSulitSembuh'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah luka atau lecet pada tubuh Anda membutuhkan waktu sangat lama untuk sembuh?',
+        'a': readBool(['lukaSulitSembuh']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?',
-        'a': data['kesemutanNyeri'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda sering mengalami kesemutan, mati rasa, atau nyeri pada tangan/kaki?',
+        'a': readBool(['kesemutanNyeri', 'kakuOtot']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?',
-        'a': data['infeksiBerulang'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda sering mengalami infeksi berulang (kulit, gusi, atau saluran kemih)?',
+        'a': readBool(['infeksiBerulang', 'infeksiJamur']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?',
-        'a': data['riwayatKeluarga'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah ada anggota keluarga kandung (orang tua/saudara) yang menderita diabetes?',
+        'a': readBool(['riwayatKeluarga']) ? 'Ya' : 'Tidak'
       },
       {
         'q': 'Apakah Anda memiliki riwayat tekanan darah tinggi (Hipertensi)?',
-        'a': data['riwayatHipertensi'] == true ? 'Ya' : 'Tidak'
+        'a': readBool(['riwayatHipertensi']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?',
-        'a': data['jarangAktivitasFisik'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda jarang melakukan aktivitas fisik atau olahraga (gaya hidup sedenter)?',
+        'a': readBool(['jarangAktivitasFisik']) ? 'Ya' : 'Tidak'
       },
       {
         'q': 'Apakah usia Anda saat ini di atas 40 tahun?',
-        'a': data['usiaDiatas40'] == true ? 'Ya' : 'Tidak'
+        'a': readBool(['usiaDiatas40']) ? 'Ya' : 'Tidak'
       },
       {
-        'q': 'Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?',
-        'a': data['kolesterolTinggiObesitas'] == true ? 'Ya' : 'Tidak'
+        'q':
+        'Apakah Anda pernah terdiagnosa kadar kolesterol tinggi atau obesitas?',
+        'a': readBool(['kolesterolTinggiObesitas', 'obesitas']) ? 'Ya' : 'Tidak'
       },
     ];
   }
@@ -552,7 +623,7 @@ class _HasilSkriningPageState extends State<HasilSkriningPage>
       final Uint8List pdfBytes = await _generatePdf();
       await Printing.sharePdf(
         bytes: pdfBytes,
-        filename: 'Laporan_Skrining_Diabetes_${_nama}.pdf',
+        filename: 'Laporan_Skrining_Diabetes_$_nama.pdf',
       );
     } catch (e) {
       if (mounted) {
