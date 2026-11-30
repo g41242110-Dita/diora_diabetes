@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'doctor_model.dart';
 import 'konsultasi_selesai_page.dart';
@@ -210,45 +211,76 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
     );
   }
 
+  DateTime? _extractScreeningDateTime(Map<String, dynamic> data) {
+    final raw = data['waktuSkrining'] ?? data['timestamp'] ?? data['created_at'];
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is String) return DateTime.tryParse(raw);
+    return null;
+  }
+
   Future<List<dynamic>> _ambilDataSkriningUser() async {
-    var hasilList = [];
+    final List<dynamic> hasilList = [];
 
     try {
-      var queryAll = await FirebaseFirestore.instance
+      final authUser = FirebaseAuth.instance.currentUser;
+      final String? uid = authUser?.uid.trim();
+      final String? email = authUser?.email?.trim().toLowerCase();
+      final String targetRaw = widget.currentUserId.trim().toLowerCase();
+      final List<String> targetParts =
+      targetRaw.split(' ').where((p) => p.length > 2).toList();
+
+      final queryAll = await FirebaseFirestore.instance
           .collection('screening_results')
           .get();
 
       if (queryAll.docs.isNotEmpty) {
-        final targetRaw = widget.currentUserId.trim().toLowerCase();
-        final targetParts = targetRaw.split(' ');
-
-        var filteredDocs = queryAll.docs.where((doc) {
+        final byAccount = queryAll.docs.where((doc) {
           final data = doc.data();
-          final dbName = (data['nama'] ?? '').toString().trim().toLowerCase();
-          if (dbName.isEmpty) return false;
-          return dbName == targetRaw ||
-              targetParts.any((part) => part.length > 2 && dbName.contains(part));
+          final docUid =
+          (data['userId'] ?? data['user_id'] ?? '').toString().trim();
+          final docEmail = (data['email'] ?? '').toString().trim().toLowerCase();
+
+          if (uid != null && uid.isNotEmpty && docUid == uid) {
+            return true;
+          }
+          if (email != null && email.isNotEmpty && docEmail == email) {
+            return true;
+          }
+          return false;
         }).toList();
 
-        if (filteredDocs.isEmpty) {
-          filteredDocs = queryAll.docs;
+        var candidateDocs = byAccount;
+
+        if (candidateDocs.isEmpty && targetRaw.isNotEmpty) {
+          candidateDocs = queryAll.docs.where((doc) {
+            final data = doc.data();
+            final dbName =
+            (data['nama'] ?? '').toString().trim().toLowerCase();
+            if (dbName.isEmpty) return false;
+            return dbName == targetRaw ||
+                dbName.contains(targetRaw) ||
+                targetParts.any((part) => dbName.contains(part));
+          }).toList();
         }
 
-        for (var doc in filteredDocs) {
-          hasilList.add(doc.data());
+        for (final doc in candidateDocs) {
+          final map = Map<String, dynamic>.from(doc.data());
+          map['docId'] = doc.id;
+          hasilList.add(map);
         }
       }
 
-      if (hasilList.isNotEmpty) {
-        hasilList.sort((a, b) {
-          final tsA = a['created_at'] ?? a['timestamp'] ?? a['waktuSkrining'];
-          final tsB = b['created_at'] ?? b['timestamp'] ?? b['waktuSkrining'];
-          if (tsA is Timestamp && tsB is Timestamp) {
-            return tsA.compareTo(tsB);
-          }
-          return 0;
-        });
-      }
+      hasilList.sort((a, b) {
+        final dtA = _extractScreeningDateTime(a as Map<String, dynamic>);
+        final dtB = _extractScreeningDateTime(b as Map<String, dynamic>);
+        if (dtA != null && dtB != null) {
+          return dtB.compareTo(dtA);
+        }
+        if (dtA != null) return -1;
+        if (dtB != null) return 1;
+        return 0;
+      });
     } catch (e) {
       debugPrint('Error ambil data skrining user: $e');
     }
@@ -286,24 +318,6 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
     }
 
     try {
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(widget.roomId)
-          .collection('messages');
-
-      final existingSummary =
-      await chatRef.where('isScreeningSummary', isEqualTo: true).get();
-
-      if (existingSummary.docs.isNotEmpty) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Dokumen PDF hasil skrining sudah dikirim sebelumnya.'),
-          ),
-        );
-        return;
-      }
-
       final listData = await _ambilDataSkriningUser();
       if (listData.isEmpty) {
         if (!mounted) return;
@@ -315,7 +329,8 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
         return;
       }
 
-      final dataSkrining = listData.last as Map<String, dynamic>;
+      final dataSkrining = listData.first as Map<String, dynamic>;
+      final String screeningDocId = (dataSkrining['docId'] ?? '').toString();
       final String nama =
       (dataSkrining['nama'] ?? widget.currentUserId).toString();
       final String umur =
@@ -340,7 +355,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
       }
 
       final String ringkasanDetail = [
-        'LAPORAN HASIL SKRINING MANDIRI',
+        'LAPORAN HASIL SKRINING MANDIRI (TERBARU)',
         '',
         '• Nama: $nama',
         '• Usia: $umur Tahun',
@@ -366,10 +381,22 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
 
       final String fileNamePdf =
           'Hasil_Skrining_Diabetes_${nama.replaceAll(' ', '_')}.pdf';
+      final String doctorId = await _resolveActualDoctorId();
 
-      await chatRef.add({
+      final chatRef = FirebaseFirestore.instance
+          .collection('chats')
+          .doc(widget.roomId)
+          .collection('messages');
+
+      final existingSummary = await chatRef
+          .where('isScreeningSummary', isEqualTo: true)
+          .where('senderId', isEqualTo: widget.currentUserId)
+          .get();
+
+      final payload = {
         'senderId': widget.currentUserId,
-        'doctor_id': await _resolveActualDoctorId(),
+        'doctor_id': doctorId,
+        'screeningDocId': screeningDocId,
         'namaPasien': nama,
         'text': ringkasanDetail,
         'tingkatRisiko': hasilPrediksi,
@@ -380,12 +407,19 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
         'isScreeningSummary': true,
         'isVerified': false,
         'isRead': false,
-      });
+      };
+
+      if (existingSummary.docs.isNotEmpty) {
+        await existingSummary.docs.first.reference.update(payload);
+      } else {
+        await chatRef.add(payload);
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Dokumen $fileNamePdf berhasil dikirim ke dokter!'),
+          content: Text(
+              'Hasil skrining terbaru ($nama • $hasilPrediksi) berhasil disinkronkan ke chat!'),
           backgroundColor: const Color(0xFF059669),
         ),
       );
@@ -1167,7 +1201,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
                                   Text(
                                     belumMulai
                                         ? 'Ruang chat akan otomatis terbuka saat memasuki jadwal konsultasi (${widget.slotWaktu}).'
-                                        : 'Tekan ikon penjepit (📎) di bawah untuk mengirim dokumen PDF hasil skrining Anda ke dokter.',
+                                        : 'Tekan ikon penjepit (📎) di bawah untuk mengirim dokumen PDF hasil skrining terbaru Anda ke dokter.',
                                     style: const TextStyle(
                                       fontSize: 12,
                                       color: Color(0xFF64748B),
@@ -1638,7 +1672,7 @@ class _ChatKonsultasiPageState extends State<ChatKonsultasiPage>
                                   color: Color(0xFF5B4AF4),
                                   size: 22),
                               tooltip:
-                              'Kirim Dokumen PDF Hasil Skrining',
+                              'Kirim / Perbarui Dokumen PDF Hasil Skrining Terbaru',
                               onPressed:
                               _tarikDanKirimHasilSkriningViaPenjepit,
                             ),
