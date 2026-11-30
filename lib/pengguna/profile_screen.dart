@@ -253,7 +253,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _handleBackAction() {
-    Navigator.pop(context, _isDataChanged);
+    if (widget.onBackToHome != null) {
+      widget.onBackToHome!();
+    } else {
+      Navigator.pop(context, _isDataChanged);
+    }
   }
 
   Future<void> _bukaInformasiPribadi() async {
@@ -269,7 +273,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final double topPadding = MediaQuery.of(context).padding.top + 12;
+    final double statusBarHeight = MediaQuery.of(context).padding.top;
 
     return PopScope(
       canPop: false,
@@ -285,293 +289,291 @@ class _ProfileScreenState extends State<ProfileScreen> {
         )
             : Column(
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                _buildTopGradientHeader(topPadding),
-                Positioned(
-                  top: topPadding + 53,
-                  left: 20,
-                  right: 20,
-                  child: _buildFloatingCard(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 122),
+            _buildTopHeaderArea(statusBarHeight),
+            const SizedBox(height: 10),
             Expanded(
               child: _buildMenuList(),
             ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildTopGradientHeader(double topPadding) {
-    return ClipPath(
-      clipper: _ProfilLiquidClipper(),
-      child: Container(
-        width: double.infinity,
-        height: topPadding + 165,
-        padding: EdgeInsets.fromLTRB(16, topPadding, 16, 12),
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF3B0066),
-              Color(0xFF5B4AF4),
-              Color(0xFF388BFF),
-            ],
-            stops: [0.0, 0.5, 1.0],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: double.infinity,
-            height: 38,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Positioned(
-                  left: 0,
-                  child: InkWell(
-                    onTap: _handleBackAction,
-                    borderRadius: BorderRadius.circular(50),
-                    child: const Padding(
-                      padding: EdgeInsets.all(8.0),
-                      child:
-                      Icon(Icons.arrow_back, color: Colors.white, size: 22),
-                    ),
-                  ),
-                ),
-                const Text(
-                  'Profil Saya',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFloatingCard() {
+  Widget _buildTopHeaderArea(double statusBarHeight) {
     final bool isIncomplete = _completedFields < _totalRequiredFields;
     final double ratio =
     (_completedFields / _totalRequiredFields).clamp(0.0, 1.0);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ClipPath(
+            clipper: _ProfilLiquidClipper(),
+            child: Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    Color(0xFF4338CA),
+                    Color(0xFF5B4AF4),
+                    Color(0xFF388BFF),
+                  ],
+                  stops: [0.0, 0.5, 1.0],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+            ),
           ),
-        ],
-      ),
-      child: Column(
-        children: [
-          GestureDetector(
-            onTap: _isUploadingImage ? null : _showImagePickerModal,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Stack(
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(20, statusBarHeight + 8, 20, 14),
+          child: Column(
+            children: [
+              SizedBox(
+                height: 36,
+                child: Row(
                   children: [
-                    _buildAvatar(size: 76),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
+                    InkWell(
+                      onTap: _handleBackAction,
+                      borderRadius: BorderRadius.circular(50),
                       child: Container(
-                        padding: const EdgeInsets.all(5.5),
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF5B4AF4),
+                          color: Colors.white.withValues(alpha: 0.16),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
                         ),
                         child: const Icon(
-                          Icons.camera_alt,
-                          size: 13,
+                          Icons.arrow_back,
                           color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    const Expanded(
+                      child: Text(
+                        'Profil Saya',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 34),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onTap: _isUploadingImage ? null : _showImagePickerModal,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Stack(
+                            children: [
+                              _buildAvatar(size: 68),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF5B4AF4),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.camera_alt,
+                                    size: 12,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_isUploadingImage)
+                            Container(
+                              width: 68,
+                              height: 68,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.black45,
+                              ),
+                              child: const Center(
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2.2,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Halo, $_namaDisplay 👋',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _emailDisplay,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    InkWell(
+                      onTap: _bukaInformasiPribadi,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.22),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isIncomplete
+                                          ? Icons.account_circle_outlined
+                                          : Icons.verified_rounded,
+                                      size: 14,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Text(
+                                      'Kelengkapan Profil',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '$_completedFields/$_totalRequiredFields',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.2,
+                                        ),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        isIncomplete ? 'Lengkapi' : 'Lengkap',
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: SizedBox(
+                                height: 4.5,
+                                child: LinearProgressIndicator(
+                                  value: ratio,
+                                  backgroundColor:
+                                  Colors.white.withValues(alpha: 0.22),
+                                  valueColor:
+                                  const AlwaysStoppedAnimation<Color>(
+                                    Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
                 ),
-                if (_isUploadingImage)
-                  Container(
-                    width: 76,
-                    height: 76,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.black45,
-                    ),
-                    child: const Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Halo, $_namaDisplay 👋',
-            style: const TextStyle(
-              color: Color(0xFF0F172A),
-              fontSize: 17.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.2,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 3),
-          Text(
-            _emailDisplay,
-            style: const TextStyle(
-              color: Color(0xFF475569),
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 10),
-          InkWell(
-            onTap: _bukaInformasiPribadi,
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: isIncomplete
-                    ? const Color(0xFFF8FAFC)
-                    : const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isIncomplete
-                      ? const Color(0xFFE2E8F0)
-                      : const Color(0xFFBBF7D0),
-                ),
               ),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            isIncomplete
-                                ? Icons.account_circle_outlined
-                                : Icons.verified_rounded,
-                            size: 14,
-                            color: isIncomplete
-                                ? const Color(0xFF5B4AF4)
-                                : const Color(0xFF16A34A),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Kelengkapan Profil',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: isIncomplete
-                                  ? const Color(0xFF1E293B)
-                                  : const Color(0xFF15803D),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '$_completedFields/$_totalRequiredFields',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: isIncomplete
-                                  ? const Color(0xFF5B4AF4)
-                                  : const Color(0xFF16A34A),
-                            ),
-                          ),
-                          if (isIncomplete) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 1.5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEEF2FF),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: const Text(
-                                'Lengkapi',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF5B4AF4),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(99),
-                    child: SizedBox(
-                      height: 4.5,
-                      child: LinearProgressIndicator(
-                        value: ratio,
-                        backgroundColor: const Color(0xFFE2E8F0),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          isIncomplete
-                              ? const Color(0xFF5B4AF4)
-                              : const Color(0xFF10B981),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildAvatar({double size = 80}) {
+  Widget _buildAvatar({double size = 68}) {
     if (_base64Image != null && _base64Image!.isNotEmpty) {
       try {
         return Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(color: const Color(0xFFEEF2FF), width: 4),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 3),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF5B4AF4).withValues(alpha: 0.15),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
+                color: Colors.black.withValues(alpha: 0.14),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
               ),
             ],
           ),
@@ -597,14 +599,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFFEEF2FF),
+        color: Colors.white.withValues(alpha: 0.9),
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 4),
+        border: Border.all(color: Colors.white, width: 3),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF5B4AF4).withValues(alpha: 0.15),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -625,7 +627,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final bool isIncomplete = _completedFields < _totalRequiredFields;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
@@ -729,18 +731,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9.5),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(9.5),
                   decoration: BoxDecoration(
                     color: bgColor,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Icon(icon, size: 22, color: iconColor),
+                  child: Icon(icon, size: 21, color: iconColor),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -751,7 +753,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             child: Text(
                               title,
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: 14.5,
                                 fontWeight: FontWeight.w600,
                                 color: isLogout
                                     ? const Color(0xFFEF4444)
@@ -780,11 +782,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 1.5),
                       Text(
                         subtitle,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: Colors.grey.shade500,
                           fontWeight: FontWeight.w400,
                         ),
@@ -811,25 +813,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
 class _ProfilLiquidClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size size) {
-    var path = Path();
-    path.lineTo(0, size.height - 40);
+    final path = Path();
+    path.lineTo(0, size.height - 34);
 
-    var firstControlPoint = Offset(size.width * 0.25, size.height);
-    var firstEndPoint = Offset(size.width * 0.5, size.height - 30);
     path.quadraticBezierTo(
-      firstControlPoint.dx,
-      firstControlPoint.dy,
-      firstEndPoint.dx,
-      firstEndPoint.dy,
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 24,
     );
 
-    var secondControlPoint = Offset(size.width * 0.75, size.height - 60);
-    var secondEndPoint = Offset(size.width, size.height - 20);
     path.quadraticBezierTo(
-      secondControlPoint.dx,
-      secondControlPoint.dy,
-      secondEndPoint.dx,
-      secondEndPoint.dy,
+      size.width * 0.75,
+      size.height - 52,
+      size.width,
+      size.height - 16,
     );
 
     path.lineTo(size.width, 0);
