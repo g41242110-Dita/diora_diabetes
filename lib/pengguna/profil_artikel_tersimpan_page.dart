@@ -193,18 +193,17 @@ class _ArtikelTersimpanPageState extends State<ArtikelTersimpanPage> {
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final double topPadding = MediaQuery.of(context).padding.top + 16;
+    final double topPadding = MediaQuery.of(context).padding.top + 12;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: Column(
         children: [
-          // HEADER LIQUID WAVE SENADA DENGAN KONSULTASI
           ClipPath(
             clipper: _SavedLiquidClipper(),
             child: Container(
               width: double.infinity,
-              padding: EdgeInsets.fromLTRB(16, topPadding, 16, 52),
+              padding: EdgeInsets.fromLTRB(16, topPadding, 16, 48),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
@@ -218,49 +217,91 @@ class _ArtikelTersimpanPageState extends State<ArtikelTersimpanPage> {
                 ),
               ),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
                     width: double.infinity,
-                    height: 36,
+                    height: 44,
                     child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          bottom: 0,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            icon: const Icon(
-                              Icons.arrow_back_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                        ),
-                        const Center(
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 36),
-                            child: Text(
-                              'Artikel Tersimpan',
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Material(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => Navigator.pop(context),
+                              child: const SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Icon(
+                                  Icons.arrow_back_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
                               ),
                             ),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: CustomPaint(
+                              size: const Size(84, 32),
+                              painter: _StaticSavedWavePainter(),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 84,
+                          top: 2,
+                          child: Text(
+                            '+',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.35),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 52),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Artikel Tersimpan',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Daftar bacaan favorit Anda',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w400,
+                                  color: Color(0xE6FFFFFF),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-
-                  // SEARCH BAR CAPSULE RAMPING
+                  const SizedBox(height: 14),
                   Container(
                     height: 40,
                     decoration: BoxDecoration(
@@ -333,8 +374,6 @@ class _ArtikelTersimpanPageState extends State<ArtikelTersimpanPage> {
               ),
             ),
           ),
-
-          // KONTEN UTAMA (JIKA BELUM LOGIN / SUDAH LOGIN)
           Expanded(
             child: user == null
                 ? Center(
@@ -384,16 +423,14 @@ class _ArtikelTersimpanPageState extends State<ArtikelTersimpanPage> {
                   .where('userId', isEqualTo: user.uid)
                   .snapshots(),
               builder: (context, snapshot) {
-                if (snapshot.connectionState ==
-                    ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
-                    child:
-                    CircularProgressIndicator(color: Color(0xFF5B4AF4)),
+                    child: CircularProgressIndicator(
+                        color: Color(0xFF5B4AF4)),
                   );
                 }
 
-                if (!snapshot.hasData ||
-                    snapshot.data!.docs.isEmpty) {
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
                   return Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -619,6 +656,32 @@ class _ArtikelTersimpanPageState extends State<ArtikelTersimpanPage> {
       ),
     );
   }
+}
+
+class _StaticSavedWavePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.28)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final path = Path()
+      ..moveTo(0, size.height * 0.65)
+      ..lineTo(size.width * 0.24, size.height * 0.65)
+      ..lineTo(size.width * 0.36, size.height * 0.25)
+      ..lineTo(size.width * 0.50, size.height * 0.85)
+      ..lineTo(size.width * 0.64, size.height * 0.45)
+      ..lineTo(size.width * 0.78, size.height * 0.65)
+      ..lineTo(size.width, size.height * 0.65);
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _SavedLiquidClipper extends CustomClipper<Path> {
