@@ -177,11 +177,6 @@ class _BerandaPageState extends State<BerandaPage>
       MaterialPageRoute(
         builder: (context) => ProfileScreen(
           namaUser: _currentNamaUser,
-          onBackToHome: () {
-            setState(() {
-              _selectedIndex = 0;
-            });
-          },
         ),
       ),
     );
@@ -306,6 +301,7 @@ class _BerandaPageState extends State<BerandaPage>
           setState(() {
             _selectedIndex = 0;
           });
+          _fetchUserBerandaData();
         },
       ),
     ];
