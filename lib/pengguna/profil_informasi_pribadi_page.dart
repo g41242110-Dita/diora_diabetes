@@ -293,7 +293,7 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
 
   @override
   Widget build(BuildContext context) {
-    final double topPadding = MediaQuery.of(context).padding.top + 16;
+    final double topPadding = MediaQuery.of(context).padding.top + 12;
     final int completed = _countCompletedFields();
     const int total = 9;
     final bool isComplete = completed == total;
@@ -306,7 +306,7 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
             clipper: _InfoLiquidClipper(),
             child: Container(
               width: double.infinity,
-              padding: EdgeInsets.fromLTRB(16, topPadding, 16, 42),
+              padding: EdgeInsets.fromLTRB(16, topPadding, 16, 44),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
@@ -319,44 +319,129 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
                   end: Alignment.bottomRight,
                 ),
               ),
-              child: SizedBox(
-                width: double.infinity,
-                height: 40,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        icon: const Icon(
-                          Icons.arrow_back_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                        onPressed: () => Navigator.pop(context, true),
-                      ),
-                    ),
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 36),
-                        child: Text(
-                          'Informasi Pribadi',
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Material(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => Navigator.pop(context, true),
+                              child: const SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Icon(
+                                  Icons.arrow_back_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: CustomPaint(
+                              size: const Size(84, 32),
+                              painter: _StaticHeaderWavePainter(),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 84,
+                          top: 2,
+                          child: Text(
+                            '+',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.35),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 52),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Informasi Pribadi',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Kelola data diri & profil',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w400,
+                                  color: Color(0xE6FFFFFF),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.25),
                       ),
                     ),
-                  ],
-                ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isComplete
+                              ? Icons.verified_rounded
+                              : Icons.info_outline_rounded,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            isComplete
+                                ? 'Data profil dan NIK Anda sudah lengkap ($completed/$total).'
+                                : 'Lengkapi data yang masih kosong (termasuk NIK, pekerjaan, dan alamat) ($completed/$total terisi).',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -409,51 +494,6 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
               child: Column(
                 children: [
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 11),
-                    decoration: BoxDecoration(
-                      color: isComplete
-                          ? const Color(0xFFF0FDF4)
-                          : const Color(0xFFFFFBEB),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isComplete
-                            ? const Color(0xFFBBF7D0)
-                            : const Color(0xFFFDE68A),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          isComplete
-                              ? Icons.verified_rounded
-                              : Icons.info_outline_rounded,
-                          size: 20,
-                          color: isComplete
-                              ? const Color(0xFF16A34A)
-                              : const Color(0xFFD97706),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            isComplete
-                                ? 'Data profil dan NIK Anda sudah lengkap ($completed/$total).'
-                                : 'Lengkapi data yang masih kosong (termasuk NIK, pekerjaan, dan alamat) ($completed/$total terisi).',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: isComplete
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFF92400E),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -855,6 +895,32 @@ class _DataRowItem {
     this.inputFormatters,
     this.isNik = false,
   });
+}
+
+class _StaticHeaderWavePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.28)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final path = Path()
+      ..moveTo(0, size.height * 0.65)
+      ..lineTo(size.width * 0.24, size.height * 0.65)
+      ..lineTo(size.width * 0.36, size.height * 0.25)
+      ..lineTo(size.width * 0.50, size.height * 0.85)
+      ..lineTo(size.width * 0.64, size.height * 0.45)
+      ..lineTo(size.width * 0.78, size.height * 0.65)
+      ..lineTo(size.width, size.height * 0.65);
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _InfoLiquidClipper extends CustomClipper<Path> {
