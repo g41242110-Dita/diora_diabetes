@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -39,19 +40,31 @@ class DokterBerandaPage extends StatefulWidget {
 
 class DokterBerandaPageState extends State<DokterBerandaPage> {
   int currentIndex = 0;
-  bool hasUnreadNotif = false;
-  bool _isInitialBookingLoad = true;
-  bool _isInitialChatLoad = true;
-  bool _isInitialShiftNotifLoad = true;
+
+  DateTime? _lastNotifReadAt;
+  bool _hasLoadedReadTimestamp = false;
+  final Set<String> _notifiedEventIds = <String>{};
+
+  int _unreadBookingCount = 0;
+  int _unreadMessageCount = 0;
+  int _unreadReviewCount = 0;
+  int _unreadShiftCount = 0;
+
+  int get totalUnreadNotifCount =>
+      _unreadBookingCount +
+      _unreadMessageCount +
+      _unreadReviewCount +
+      _unreadShiftCount;
 
   final FlutterLocalNotificationsPlugin _localNotificationsPlugin =
-  FlutterLocalNotificationsPlugin();
+      FlutterLocalNotificationsPlugin();
 
   static const AndroidNotificationChannel _dioraAlertChannel =
-  AndroidNotificationChannel(
-    'diora_dokter_alerts_v1',
-    'Notifikasi Pasien & Chat Dokter',
-    description: 'Pemberitahuan booking konsultasi, pesan pasien, dan shift',
+      AndroidNotificationChannel(
+    'diora_dokter_alerts_v2',
+    'Notifikasi Dokter Diora',
+    description:
+        'Pemberitahuan booking konsultasi, pesan pasien, ulasan, dan shift dokter',
     importance: Importance.max,
     playSound: true,
     enableVibration: true,
@@ -73,12 +86,32 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
   @override
   void initState() {
     super.initState();
-    _initLocalNotification();
-    if (_activeDoctorId.isNotEmpty) {
-      _dengarkanBookingMasuk();
-      _dengarkanPesanChatMasuk();
-      _dengarkanNotifikasiShift();
-    }
+    _initAllNotifications();
+  }
+
+  Future<void> _initAllNotifications() async {
+    await _initLocalNotification();
+    if (_activeDoctorId.isEmpty) return;
+
+    try {
+      final docSnap = await FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(_activeDoctorId)
+          .get();
+      if (docSnap.exists) {
+        final BerandaMap data = _asBerandaMap(docSnap.data());
+        final Object? rawTs = data['lastNotifReadAt'];
+        if (rawTs is Timestamp) {
+          _lastNotifReadAt = rawTs.toDate();
+        }
+      }
+    } catch (_) {}
+
+    _hasLoadedReadTimestamp = true;
+    _dengarkanBookingMasuk();
+    _dengarkanPesanChatMasuk();
+    _dengarkanNotifikasiShift();
+    _dengarkanUlasanPasienMasuk();
   }
 
   Future<void> _initLocalNotification() async {
@@ -88,27 +121,28 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     } catch (_) {}
 
     const AndroidInitializationSettings initializationSettingsAndroid =
-    AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('@mipmap/ic_launcher');
 
     const InitializationSettings initializationSettings =
-    InitializationSettings(android: initializationSettingsAndroid);
+        InitializationSettings(android: initializationSettingsAndroid);
 
     await _localNotificationsPlugin.initialize(
       initializationSettings,
       onDidReceiveNotificationResponse: _handleNotificationTap,
-      onDidReceiveBackgroundNotificationResponse: _handleBackgroundNotificationTap,
+      onDidReceiveBackgroundNotificationResponse:
+          _handleBackgroundNotificationTap,
     );
 
     final androidImplementation =
-    _localNotificationsPlugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+        _localNotificationsPlugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
     if (androidImplementation != null) {
       await androidImplementation.createNotificationChannel(_dioraAlertChannel);
       await androidImplementation.requestNotificationsPermission();
     }
 
     final NotificationAppLaunchDetails? launchDetails =
-    await _localNotificationsPlugin.getNotificationAppLaunchDetails();
+        await _localNotificationsPlugin.getNotificationAppLaunchDetails();
     if (launchDetails?.didNotificationLaunchApp == true &&
         launchDetails?.notificationResponse != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -124,9 +158,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
   void _handleNotificationTap(NotificationResponse response) {
     if (!mounted || _activeDoctorId.isEmpty) return;
 
-    if (hasUnreadNotif) {
-      setState(() => hasUnreadNotif = false);
-    }
+    _tandaiSemuaNotifTerbaca();
 
     final String rawPayload = (response.payload ?? '').trim();
     if (rawPayload.isEmpty) {
@@ -135,19 +167,19 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     }
 
     try {
-      final decoded = jsonDecode(rawPayload);
+      final Object? decoded = jsonDecode(rawPayload);
       if (decoded is Map) {
         final String type = (decoded['type'] ?? '').toString();
         if (type == 'chat') {
           final String roomId = (decoded['roomId'] ?? '').toString();
           final String namaPasien =
-          (decoded['namaPasien'] ?? 'Pasien').toString();
+              (decoded['namaPasien'] ?? 'Pasien').toString();
           final String jamSesi =
-          (decoded['jamSesi'] ?? '07.00 - 07.20').toString();
+              (decoded['jamSesi'] ?? '07.00 - 07.20').toString();
           final String? tanggalBooking =
-          (decoded['tanggalBooking'] ?? '').toString().trim().isEmpty
-              ? null
-              : (decoded['tanggalBooking'] ?? '').toString().trim();
+              (decoded['tanggalBooking'] ?? '').toString().trim().isEmpty
+                  ? null
+                  : (decoded['tanggalBooking'] ?? '').toString().trim();
 
           if (roomId.isNotEmpty) {
             Navigator.push(
@@ -171,6 +203,9 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         } else if (type == 'booking') {
           setState(() => currentIndex = 2);
           return;
+        } else if (type == 'review') {
+          setState(() => currentIndex = 4);
+          return;
         }
       }
     } catch (_) {}
@@ -178,11 +213,36 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     _bukaHalamanNotifikasi(context);
   }
 
+  bool _isEventUnread(DateTime? eventTime) {
+    if (!_hasLoadedReadTimestamp) return false;
+    if (_lastNotifReadAt == null) return true;
+    if (eventTime == null) return true;
+    return eventTime.isAfter(_lastNotifReadAt!);
+  }
+
+  DateTime? _extractTimestamp(BerandaMap data) {
+    final Object? raw = data['timestamp'] ??
+        data['created_at'] ??
+        data['createdAt'] ??
+        data['waktu'];
+    if (raw is Timestamp) return raw.toDate();
+    return null;
+  }
+
   Future<void> _showHeadsUpNotification({
+    required String eventKey,
     required String judul,
     required String pesan,
     String? payload,
   }) async {
+    if (_notifiedEventIds.contains(eventKey)) return;
+    _notifiedEventIds.add(eventKey);
+
+    try {
+      SystemSound.play(SystemSoundType.alert);
+      HapticFeedback.heavyImpact();
+    } catch (_) {}
+
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       _dioraAlertChannel.id,
       _dioraAlertChannel.name,
@@ -196,10 +256,10 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     );
 
     final NotificationDetails notificationDetails =
-    NotificationDetails(android: androidDetails);
+        NotificationDetails(android: androidDetails);
 
     await _localNotificationsPlugin.show(
-      DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      eventKey.hashCode.abs() % 100000,
       judul,
       pesan,
       notificationDetails,
@@ -214,18 +274,18 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     final BerandaMap data = _asBerandaMap(doc.data());
 
     final String senderId =
-    (data['senderId'] ?? data['sender_id'] ?? '').toString().trim();
+        (data['senderId'] ?? data['sender_id'] ?? '').toString().trim();
     final String senderRole =
-    (data['senderRole'] ?? data['role'] ?? '').toString().toLowerCase();
+        (data['senderRole'] ?? data['role'] ?? '').toString().toLowerCase();
     if (senderId == docId || senderRole == 'dokter' || senderRole == 'doctor') {
       return false;
     }
 
     final String fieldDocId = (data['doctor_id'] ??
-        data['doctorId'] ??
-        data['recipientId'] ??
-        data['targetDoctorId'] ??
-        '')
+            data['doctorId'] ??
+            data['recipientId'] ??
+            data['targetDoctorId'] ??
+            '')
         .toString()
         .trim();
     if (fieldDocId.isNotEmpty) {
@@ -247,45 +307,57 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .where('doctor_id', isEqualTo: _activeDoctorId)
         .snapshots()
         .listen((snapshot) {
-      if (_isInitialBookingLoad) {
-        _isInitialBookingLoad = false;
-        return;
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
+        }
       }
 
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final BerandaMap data = _asBerandaMap(change.doc.data());
-          final namaPasien = (data['user_id'] ??
-              data['bookedByUserId'] ??
-              data['patient_name'] ??
-              'Pasien')
-              .toString();
-          final jamSesi =
-          (data['booking_time'] ?? data['jam_sesi'] ?? '').toString();
-          final tanggal =
-          (data['booking_date'] ?? data['tanggal'] ?? '').toString();
+      if (mounted) {
+        setState(() => _unreadBookingCount = unread);
+      }
 
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String namaPasien = (data['user_id'] ??
+                data['bookedByUserId'] ??
+                data['patient_name'] ??
+                'Pasien')
+            .toString();
+        final String jamSesi =
+            (data['booking_time'] ?? data['jam_sesi'] ?? '').toString();
+        final String tanggal =
+            (data['booking_date'] ?? data['tanggal'] ?? '').toString();
 
-          final detailWaktu = [
-            if (tanggal.isNotEmpty) tanggal,
-            if (jamSesi.isNotEmpty) '$jamSesi WIB',
-          ].join(' • ');
+        final String detailWaktu = [
+          if (tanggal.isNotEmpty) tanggal,
+          if (jamSesi.isNotEmpty) '$jamSesi WIB',
+        ].join(' • ');
 
-          _showHeadsUpNotification(
-            judul: 'Booking Konsultasi Baru',
-            pesan: detailWaktu.isNotEmpty
-                ? '$namaPasien menjadwalkan konsultasi ($detailWaktu).'
-                : '$namaPasien menjadwalkan konsultasi baru.',
-            payload: jsonEncode({
-              'type': 'booking',
-              'namaPasien': namaPasien,
-              'jamSesi': jamSesi,
-              'tanggalBooking': tanggal,
-            }),
-          );
-        }
+        _showHeadsUpNotification(
+          eventKey: 'booking_${latestDoc.id}',
+          judul: 'Booking Konsultasi Baru',
+          pesan: detailWaktu.isNotEmpty
+              ? '$namaPasien menjadwalkan konsultasi ($detailWaktu).'
+              : '$namaPasien menjadwalkan konsultasi baru.',
+          payload: jsonEncode({
+            'type': 'booking',
+            'namaPasien': namaPasien,
+            'jamSesi': jamSesi,
+            'tanggalBooking': tanggal,
+          }),
+        );
       }
     });
   }
@@ -295,50 +367,110 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .collectionGroup('messages')
         .snapshots()
         .listen((snapshot) {
-      if (_isInitialChatLoad) {
-        _isInitialChatLoad = false;
-        return;
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        if (!_isPesanMasukUntukDokter(doc)) continue;
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
+        }
       }
 
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          if (!_isPesanMasukUntukDokter(change.doc)) continue;
+      if (mounted) {
+        setState(() => _unreadMessageCount = unread);
+      }
 
-          final BerandaMap data = _asBerandaMap(change.doc.data());
-          final String pesanTeks =
-          (data['text'] ?? data['message'] ?? 'Mengirim pesan baru...')
-              .toString();
-          final bool isSummary = data['isScreeningSummary'] == true;
-          final String roomId = change.doc.reference.parent.parent?.id ?? '';
-          final String namaPasien = (data['namaPasien'] ??
-              data['patientName'] ??
-              data['senderId'] ??
-              data['sender_id'] ??
-              (roomId.contains('_') ? roomId.split('_').first : 'Pasien'))
-              .toString();
-          final String jamSesi =
-          (data['booking_time'] ?? data['jam_sesi'] ?? 'Sesi Aktif')
-              .toString();
-          final String tanggalBooking =
-          (data['booking_date'] ?? data['tanggal'] ?? '').toString();
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String pesanTeks =
+            (data['text'] ?? data['message'] ?? 'Mengirim pesan baru...')
+                .toString();
+        final bool isSummary = data['isScreeningSummary'] == true;
+        final String roomId = latestDoc.reference.parent.parent?.id ?? '';
+        final String namaPasien = (data['namaPasien'] ??
+                data['patientName'] ??
+                data['senderId'] ??
+                data['sender_id'] ??
+                (roomId.contains('_') ? roomId.split('_').first : 'Pasien'))
+            .toString();
+        final String jamSesi =
+            (data['booking_time'] ?? data['jam_sesi'] ?? 'Sesi Aktif')
+                .toString();
+        final String tanggalBooking =
+            (data['booking_date'] ?? data['tanggal'] ?? '').toString();
 
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
+        _showHeadsUpNotification(
+          eventKey: 'msg_${latestDoc.id}',
+          judul: isSummary
+              ? 'Laporan Skrining PDF dari Pasien'
+              : 'Pesan Baru dari $namaPasien',
+          pesan: isSummary
+              ? '$namaPasien melampirkan dokumen PDF hasil skrining.'
+              : pesanTeks,
+          payload: jsonEncode({
+            'type': isSummary ? 'screening' : 'chat',
+            'roomId': roomId,
+            'namaPasien': namaPasien,
+            'jamSesi': jamSesi,
+            'tanggalBooking': tanggalBooking,
+          }),
+        );
+      }
+    });
+  }
 
-          _showHeadsUpNotification(
-            judul: isSummary
-                ? 'Laporan Skrining PDF dari Pasien'
-                : 'Pesan Baru dari Pasien',
-            pesan: pesanTeks,
-            payload: jsonEncode({
-              'type': 'chat',
-              'roomId': roomId,
-              'namaPasien': namaPasien,
-              'jamSesi': jamSesi,
-              'tanggalBooking': tanggalBooking,
-            }),
-          );
+  void _dengarkanUlasanPasienMasuk() {
+    FirebaseFirestore.instance
+        .collection('doctors')
+        .doc(_activeDoctorId)
+        .collection('reviews')
+        .snapshots()
+        .listen((snapshot) {
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
+        final BerandaMap data = _asBerandaMap(doc.data());
+        final DateTime? dt = _extractTimestamp(data);
+        if (_isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
         }
+      }
+
+      if (mounted) {
+        setState(() => _unreadReviewCount = unread);
+      }
+
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String namaPasien =
+            (data['namaUser'] ?? data['userId'] ?? 'Pasien').toString();
+        final String rating = (data['rating'] ?? '5').toString();
+        final String ulasan = (data['ulasan'] ?? '').toString().trim();
+
+        _showHeadsUpNotification(
+          eventKey: 'review_${latestDoc.id}',
+          judul: 'Ulasan Baru ($rating ★)',
+          pesan: ulasan.isNotEmpty
+              ? '$namaPasien: "$ulasan"'
+              : '$namaPasien memberikan rating $rating bintang untuk sesi konsultasi.',
+          payload: jsonEncode({'type': 'review'}),
+        );
       }
     });
   }
@@ -349,46 +481,83 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         .where('recipient_id', isEqualTo: _activeDoctorId)
         .snapshots()
         .listen((snapshot) {
-      final bool adaYangBelumDibaca = snapshot.docs.any((doc) {
+      int unread = 0;
+      DocumentSnapshot? latestDoc;
+      DateTime? latestTime;
+
+      for (final doc in snapshot.docs) {
         final BerandaMap data = _asBerandaMap(doc.data());
-        return data['is_read'] == false;
-      });
-
-      if (adaYangBelumDibaca && mounted && !hasUnreadNotif) {
-        setState(() => hasUnreadNotif = true);
-      }
-
-      if (_isInitialShiftNotifLoad) {
-        _isInitialShiftNotifLoad = false;
-        return;
-      }
-
-      for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          final BerandaMap data = _asBerandaMap(change.doc.data());
-          final String judul =
-          (data['title'] ?? 'Pemberitahuan Shift').toString();
-          final String pesan =
-          (data['message'] ?? 'Jadwal shift Anda telah digantikan.')
-              .toString();
-
-          if (!mounted) return;
-          setState(() => hasUnreadNotif = true);
-
-          _showHeadsUpNotification(
-            judul: judul,
-            pesan: pesan,
-            payload: jsonEncode({'type': 'shift'}),
-          );
+        final DateTime? dt = _extractTimestamp(data);
+        if (data['is_read'] == false && _isEventUnread(dt)) {
+          unread++;
+          if (latestDoc == null ||
+              (dt != null && (latestTime == null || dt.isAfter(latestTime)))) {
+            latestDoc = doc;
+            latestTime = dt;
+          }
         }
+      }
+
+      if (mounted) {
+        setState(() => _unreadShiftCount = unread);
+      }
+
+      if (latestDoc != null) {
+        final BerandaMap data = _asBerandaMap(latestDoc.data());
+        final String judul =
+            (data['title'] ?? 'Pemberitahuan Shift').toString();
+        final String pesan =
+            (data['message'] ?? 'Jadwal shift Anda telah diperbarui.')
+                .toString();
+
+        _showHeadsUpNotification(
+          eventKey: 'shift_${latestDoc.id}',
+          judul: judul,
+          pesan: pesan,
+          payload: jsonEncode({'type': 'shift'}),
+        );
       }
     });
   }
 
-  void _bukaHalamanNotifikasi(BuildContext context) {
-    if (hasUnreadNotif) {
-      setState(() => hasUnreadNotif = false);
+  Future<void> _tandaiSemuaNotifTerbaca() async {
+    final now = DateTime.now();
+    if (mounted) {
+      setState(() {
+        _lastNotifReadAt = now;
+        _unreadBookingCount = 0;
+        _unreadMessageCount = 0;
+        _unreadReviewCount = 0;
+        _unreadShiftCount = 0;
+      });
     }
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('doctors')
+          .doc(_activeDoctorId)
+          .set({
+        'lastNotifReadAt': Timestamp.fromDate(now),
+      }, SetOptions(merge: true));
+
+      final shiftSnap = await FirebaseFirestore.instance
+          .collection('notifications')
+          .where('recipient_id', isEqualTo: _activeDoctorId)
+          .where('is_read', isEqualTo: false)
+          .get();
+
+      if (shiftSnap.docs.isNotEmpty) {
+        final batch = FirebaseFirestore.instance.batch();
+        for (final d in shiftSnap.docs) {
+          batch.update(d.reference, {'is_read': true});
+        }
+        await batch.commit();
+      }
+    } catch (_) {}
+  }
+
+  void _bukaHalamanNotifikasi(BuildContext context) {
+    _tandaiSemuaNotifTerbaca();
 
     Navigator.push(
       context,
@@ -403,6 +572,12 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         ),
       ),
     );
+  }
+
+  void _switchTab(int index) {
+    setState(() {
+      currentIndex = index;
+    });
   }
 
   @override
@@ -424,7 +599,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
                 SizedBox(height: 12),
                 Text(
                   'ID Dokter belum terhubung pada akun ini. '
-                      'Pastikan field doctorId sudah diisi di Firestore users.',
+                  'Pastikan field doctorId sudah diisi di Firestore users.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
@@ -438,20 +613,21 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
     final List<Widget> pages = [
       _DokterDashboardContentView(
         doctorId: _activeDoctorId,
-        hasUnreadNotif: hasUnreadNotif,
+        unreadNotifCount: totalUnreadNotifCount,
         onNotificationTap: () => _bukaHalamanNotifikasi(context),
+        onSelectTab: _switchTab,
       ),
       DokterSkriningPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterKonsultasiPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterLokasiPage(
         doctorId: _activeDoctorId,
-        onBackToHome: () => setState(() => currentIndex = 0),
+        onBackToHome: () => _switchTab(0),
       ),
       DokterProfilPage(doctorId: _activeDoctorId),
     ];
@@ -465,7 +641,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
           context: context,
           builder: (context) => AlertDialog(
             shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
             title: const Text(
               'Keluar Aplikasi',
               style: TextStyle(
@@ -521,11 +697,7 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
         ),
         bottomNavigationBar: DokterCurvedNavBar(
           selectedIndex: currentIndex,
-          onItemTapped: (index) {
-            setState(() {
-              currentIndex = index;
-            });
-          },
+          onItemTapped: _switchTab,
         ),
       ),
     );
@@ -534,14 +706,43 @@ class DokterBerandaPageState extends State<DokterBerandaPage> {
 
 class _DokterDashboardContentView extends StatelessWidget {
   final String doctorId;
-  final bool hasUnreadNotif;
+  final int unreadNotifCount;
   final VoidCallback onNotificationTap;
+  final ValueChanged<int> onSelectTab;
 
   const _DokterDashboardContentView({
     required this.doctorId,
-    required this.hasUnreadNotif,
+    required this.unreadNotifCount,
     required this.onNotificationTap,
+    required this.onSelectTab,
   });
+
+  DateTime? _extractDashboardTimestamp(BerandaMap data) {
+    final Object? raw = data['timestamp'] ??
+        data['created_at'] ??
+        data['createdAt'] ??
+        data['waktu'];
+    if (raw is Timestamp) return raw.toDate();
+    return null;
+  }
+
+  int _parseBookingStartMinutes(BerandaMap data) {
+    final String rawSlot = (data['booking_time'] ??
+            data['jam_sesi'] ??
+            data['slot_waktu'] ??
+            '')
+        .toString()
+        .trim();
+    if (rawSlot.isEmpty) return 999999;
+
+    final String startPart = rawSlot.split(RegExp(r'[-–—]')).first.trim();
+    final match = RegExp(r'(\d{1,2})[.:](\d{2})').firstMatch(startPart);
+    if (match == null) return 999999;
+
+    final int hour = int.tryParse(match.group(1) ?? '') ?? 99;
+    final int minute = int.tryParse(match.group(2) ?? '') ?? 99;
+    return (hour * 60) + minute;
+  }
 
   Widget _buildAntreanPasienAvatar(String namaPasien) {
     return StreamBuilder<QuerySnapshot<BerandaMap>>(
@@ -554,10 +755,10 @@ class _DokterDashboardContentView extends StatelessWidget {
           for (final doc in userSnap.data!.docs) {
             final BerandaMap map = _asBerandaMap(doc.data());
             final String dbNama =
-            (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase();
+                (map['nama'] ?? map['name'] ?? map['fullName'] ?? '')
+                    .toString()
+                    .trim()
+                    .toLowerCase();
             if (dbNama == targetNama || dbNama.contains(targetNama)) {
               final candidate = extractRawPhotoData(map);
               if (candidate != null &&
@@ -585,22 +786,22 @@ class _DokterDashboardContentView extends StatelessWidget {
   bool _isDokumenPdfSkriningData(BerandaMap msgData) {
     final bool isSummary = msgData['isScreeningSummary'] == true;
     final String messageType =
-    (msgData['message_type'] ?? '').toString().toLowerCase();
+        (msgData['message_type'] ?? '').toString().toLowerCase();
     final String type = (msgData['type'] ?? '').toString().toLowerCase();
     final String fileType =
-    (msgData['fileType'] ?? '').toString().toLowerCase();
+        (msgData['fileType'] ?? '').toString().toLowerCase();
     final String text =
-    (msgData['text'] ?? msgData['message'] ?? '').toString().toLowerCase();
+        (msgData['text'] ?? msgData['message'] ?? '').toString().toLowerCase();
     final String fileName = (msgData['fileName'] ??
-        msgData['namaFile'] ??
-        msgData['pdfName'] ??
-        '')
+            msgData['namaFile'] ??
+            msgData['pdfName'] ??
+            '')
         .toString()
         .toLowerCase();
     final String fileUrl = (msgData['fileUrl'] ??
-        msgData['pdfUrl'] ??
-        msgData['attachmentUrl'] ??
-        '')
+            msgData['pdfUrl'] ??
+            msgData['attachmentUrl'] ??
+            '')
         .toString()
         .toLowerCase();
 
@@ -617,14 +818,14 @@ class _DokterDashboardContentView extends StatelessWidget {
   }
 
   bool _isDokumenHariIni(
-      DocumentSnapshot<BerandaMap> doc,
-      BerandaMap msgData,
-      String tanggalHariIniIso,
-      ) {
+    DocumentSnapshot<BerandaMap> doc,
+    BerandaMap msgData,
+    String tanggalHariIniIso,
+  ) {
     final String explicitDate = (msgData['booking_date'] ??
-        msgData['tanggal'] ??
-        msgData['date'] ??
-        '')
+            msgData['tanggal'] ??
+            msgData['date'] ??
+            '')
         .toString()
         .trim();
     if (explicitDate.isNotEmpty) {
@@ -639,7 +840,7 @@ class _DokterDashboardContentView extends StatelessWidget {
       }
     }
 
-    final dynamic rawTs =
+    final Object? rawTs =
         msgData['timestamp'] ?? msgData['created_at'] ?? msgData['createdAt'];
     if (rawTs is Timestamp) {
       return _formatDateIso(rawTs.toDate()) == tanggalHariIniIso;
@@ -654,17 +855,14 @@ class _DokterDashboardContentView extends StatelessWidget {
 
     final BerandaMap data = _asBerandaMap(doc.data());
     final String fieldDoctorId =
-    (data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
+        (data['doctor_id'] ?? data['doctorId'] ?? '').toString().trim();
     if (fieldDoctorId.isNotEmpty) {
       return fieldDoctorId == docId;
     }
 
     final String roomPath = doc.reference.parent.parent?.id ?? '';
-    if (roomPath.isNotEmpty && roomPath.contains('_')) {
-      return roomPath.split('_').contains(docId);
-    }
-
-    return true;
+    if (roomPath.isEmpty || !roomPath.contains('_')) return true;
+    return roomPath.split('_').contains(docId);
   }
 
   String _namaHari(int weekday) {
@@ -713,26 +911,24 @@ class _DokterDashboardContentView extends StatelessWidget {
     if (jamSekarang < 7) {
       final kemarin = now.subtract(const Duration(days: 1));
       final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin];
-      if (shiftKemarin is Map) {
-        final mapKemarin = _asBerandaMap(shiftKemarin);
-        if (mapKemarin['isActive'] == true) {
-          final int mulai = (mapKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-          final int selesai = (mapKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-          if (mulai > selesai && jamSekarang < selesai) {
-            return mapKemarin;
-          }
+      final Object? rawKemarin = jadwalShift[hariKemarin];
+      final BerandaMap? shiftKemarin =
+          rawKemarin is Map ? _asBerandaMap(rawKemarin) : null;
+      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+        if (mulai > selesai && jamSekarang < selesai) {
+          return shiftKemarin;
         }
       }
     }
 
     final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni];
-    if (shiftHariIni is Map) {
-      final mapHariIni = _asBerandaMap(shiftHariIni);
-      if (mapHariIni['isActive'] == true) {
-        return mapHariIni;
-      }
+    final Object? rawHariIni = jadwalShift[hariIni];
+    final BerandaMap? shiftHariIni =
+        rawHariIni is Map ? _asBerandaMap(rawHariIni) : null;
+    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
+      return shiftHariIni;
     }
 
     return null;
@@ -745,29 +941,27 @@ class _DokterDashboardContentView extends StatelessWidget {
     if (jamSekarang < 7) {
       final kemarin = now.subtract(const Duration(days: 1));
       final String hariKemarin = _namaHari(kemarin.weekday);
-      final shiftKemarin = jadwalShift[hariKemarin];
-      if (shiftKemarin is Map) {
-        final mapKemarin = _asBerandaMap(shiftKemarin);
-        if (mapKemarin['isActive'] == true) {
-          final int mulai = (mapKemarin['jamMulai'] as num?)?.toInt() ?? 0;
-          final int selesai = (mapKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
-          if (mulai > selesai && jamSekarang < selesai) return true;
-        }
+      final Object? rawKemarin = jadwalShift[hariKemarin];
+      final BerandaMap? shiftKemarin =
+          rawKemarin is Map ? _asBerandaMap(rawKemarin) : null;
+      if (shiftKemarin != null && (shiftKemarin['isActive'] == true)) {
+        final int mulai = (shiftKemarin['jamMulai'] as num?)?.toInt() ?? 0;
+        final int selesai = (shiftKemarin['jamSelesai'] as num?)?.toInt() ?? 0;
+        if (mulai > selesai && jamSekarang < selesai) return true;
       }
     }
 
     final String hariIni = _namaHari(now.weekday);
-    final shiftHariIni = jadwalShift[hariIni];
-    if (shiftHariIni is Map) {
-      final mapHariIni = _asBerandaMap(shiftHariIni);
-      if (mapHariIni['isActive'] == true) {
-        final int mulai = (mapHariIni['jamMulai'] as num?)?.toInt() ?? 7;
-        final int selesai = (mapHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
-        if (mulai < selesai) {
-          if (jamSekarang >= mulai && jamSekarang < selesai) return true;
-        } else {
-          if (jamSekarang >= mulai || jamSekarang < selesai) return true;
-        }
+    final Object? rawHariIni = jadwalShift[hariIni];
+    final BerandaMap? shiftHariIni =
+        rawHariIni is Map ? _asBerandaMap(rawHariIni) : null;
+    if (shiftHariIni != null && (shiftHariIni['isActive'] == true)) {
+      final int mulai = (shiftHariIni['jamMulai'] as num?)?.toInt() ?? 7;
+      final int selesai = (shiftHariIni['jamSelesai'] as num?)?.toInt() ?? 15;
+      if (mulai < selesai) {
+        if (jamSekarang >= mulai && jamSekarang < selesai) return true;
+      } else {
+        if (jamSekarang >= mulai || jamSekarang < selesai) return true;
       }
     }
 
@@ -797,7 +991,7 @@ class _DokterDashboardContentView extends StatelessWidget {
     final DateTime sekarang = DateTime.now();
     final String tanggalHariIniIso = _formatDateIso(sekarang);
     final String tanggalKemarinIso =
-    _formatDateIso(sekarang.subtract(const Duration(days: 1)));
+        _formatDateIso(sekarang.subtract(const Duration(days: 1)));
     final String tanggalLengkap = _formatTanggalIndonesia(sekarang);
     final double topInset = MediaQuery.of(context).padding.top;
 
@@ -836,8 +1030,20 @@ class _DokterDashboardContentView extends StatelessWidget {
               .where('booking_date', whereIn: activeBookingDates)
               .snapshots(),
           builder: (context, bookingSnapshot) {
-            final bookingDocs = bookingSnapshot.data?.docs ?? [];
-            final int totalKonsulHariIni = bookingDocs.length;
+            final sortedBookings = (bookingSnapshot.data?.docs.toList() ?? [])
+              ..sort((a, b) {
+                final BerandaMap mapA = _asBerandaMap(a.data());
+                final BerandaMap mapB = _asBerandaMap(b.data());
+                final int startCmp = _parseBookingStartMinutes(mapA)
+                    .compareTo(_parseBookingStartMinutes(mapB));
+                if (startCmp != 0) return startCmp;
+                final DateTime? tsA = _extractDashboardTimestamp(mapA);
+                final DateTime? tsB = _extractDashboardTimestamp(mapB);
+                if (tsA != null && tsB != null) return tsA.compareTo(tsB);
+                return 0;
+              });
+
+            final int totalKonsulHariIni = sortedBookings.length;
 
             return StreamBuilder<QuerySnapshot<BerandaMap>>(
               stream: FirebaseFirestore.instance
@@ -908,7 +1114,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                 children: [
                                   Row(
                                     mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       Expanded(
                                         child: Row(
@@ -931,23 +1137,24 @@ class _DokterDashboardContentView extends StatelessWidget {
                                                 fallbackLabel: namaDokter,
                                                 radius: 19,
                                                 backgroundColor:
-                                                const Color(0xFFEEF2FF),
+                                                    const Color(0xFFEEF2FF),
                                                 accentColor:
-                                                const Color(0xFF6366F1),
+                                                    const Color(0xFF6366F1),
                                               ),
                                             ),
                                             const SizedBox(width: 10),
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment:
-                                                CrossAxisAlignment.start,
+                                                    CrossAxisAlignment.start,
                                                 children: [
                                                   const Text(
                                                     'Selamat Datang,',
                                                     style: TextStyle(
                                                       color: Color(0xFFE0E7FF),
                                                       fontSize: 10.5,
-                                                      fontWeight: FontWeight.w600,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                     ),
                                                   ),
                                                   const SizedBox(height: 1),
@@ -955,7 +1162,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                                     namaDokter,
                                                     maxLines: 1,
                                                     overflow:
-                                                    TextOverflow.ellipsis,
+                                                        TextOverflow.ellipsis,
                                                     style: const TextStyle(
                                                       color: Colors.white,
                                                       fontSize: 15,
@@ -978,7 +1185,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               color: Colors.white
                                                   .withValues(alpha: 0.15),
                                               borderRadius:
-                                              BorderRadius.circular(14),
+                                                  BorderRadius.circular(14),
                                             ),
                                             child: IconButton(
                                               onPressed: onNotificationTap,
@@ -992,19 +1199,42 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               ),
                                             ),
                                           ),
-                                          if (hasUnreadNotif)
+                                          if (unreadNotifCount > 0)
                                             Positioned(
-                                              top: 4,
-                                              right: 4,
+                                              top: -4,
+                                              right: -4,
                                               child: Container(
-                                                width: 10,
-                                                height: 10,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 5.5,
+                                                  vertical: 2,
+                                                ),
+                                                constraints:
+                                                    const BoxConstraints(
+                                                  minWidth: 19,
+                                                  minHeight: 19,
+                                                ),
                                                 decoration: BoxDecoration(
                                                   color: const Color(0xFFEF4444),
-                                                  shape: BoxShape.circle,
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
                                                   border: Border.all(
                                                     color: Colors.white,
                                                     width: 1.5,
+                                                  ),
+                                                ),
+                                                child: Center(
+                                                  child: Text(
+                                                    unreadNotifCount > 99
+                                                        ? '99+'
+                                                        : '$unreadNotifCount',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w900,
+                                                      height: 1.1,
+                                                    ),
                                                   ),
                                                 ),
                                               ),
@@ -1024,7 +1254,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                             color: Colors.white
                                                 .withValues(alpha: 0.2),
                                             borderRadius:
-                                            BorderRadius.circular(20),
+                                                BorderRadius.circular(20),
                                           ),
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
@@ -1040,7 +1270,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                                   spesialisasi,
                                                   maxLines: 1,
                                                   overflow:
-                                                  TextOverflow.ellipsis,
+                                                      TextOverflow.ellipsis,
                                                   style: const TextStyle(
                                                     color: Colors.white,
                                                     fontSize: 10,
@@ -1061,7 +1291,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               ? const Color(0xFF059669)
                                               : const Color(0xFF475569),
                                           borderRadius:
-                                          BorderRadius.circular(20),
+                                              BorderRadius.circular(20),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -1159,7 +1389,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               color: Colors.white
                                                   .withValues(alpha: 0.12),
                                               borderRadius:
-                                              BorderRadius.circular(8),
+                                                  BorderRadius.circular(8),
                                             ),
                                             child: Text(
                                               tanggalLengkap,
@@ -1218,12 +1448,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                               childAspectRatio: 1.46,
                               children: [
                                 GestureDetector(
-                                  onTap: () {
-                                    context
-                                        .findAncestorStateOfType<
-                                        DokterBerandaPageState>()
-                                        ?.switchTab(2);
-                                  },
+                                  onTap: () => onSelectTab(2),
                                   child: _buildMetricCard(
                                     icon: Icons.chat_bubble_rounded,
                                     primaryColor: const Color(0xFF6366F1),
@@ -1236,12 +1461,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                   ),
                                 ),
                                 GestureDetector(
-                                  onTap: () {
-                                    context
-                                        .findAncestorStateOfType<
-                                        DokterBerandaPageState>()
-                                        ?.switchTab(1);
-                                  },
+                                  onTap: () => onSelectTab(1),
                                   child: _buildMetricCard(
                                     icon: Icons.picture_as_pdf_rounded,
                                     primaryColor: const Color(0xFF8B5CF6),
@@ -1254,12 +1474,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                                   ),
                                 ),
                                 GestureDetector(
-                                  onTap: () {
-                                    context
-                                        .findAncestorStateOfType<
-                                        DokterBerandaPageState>()
-                                        ?.switchTab(3);
-                                  },
+                                  onTap: () => onSelectTab(3),
                                   child: _buildMetricCard(
                                     icon: Icons.local_hospital_rounded,
                                     primaryColor: const Color(0xFF0EA5E9),
@@ -1320,7 +1535,7 @@ class _DokterDashboardContentView extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      if (bookingDocs.isEmpty)
+                      if (sortedBookings.isEmpty)
                         Container(
                           margin: const EdgeInsets.symmetric(horizontal: 16),
                           padding: const EdgeInsets.all(12),
@@ -1350,20 +1565,20 @@ class _DokterDashboardContentView extends StatelessWidget {
                         ListView.builder(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          itemCount: bookingDocs.length,
+                          itemCount: sortedBookings.length,
                           itemBuilder: (context, index) {
                             final BerandaMap data =
-                            _asBerandaMap(bookingDocs[index].data());
+                                _asBerandaMap(sortedBookings[index].data());
                             final namaPasien = (data['user_id'] ??
-                                data['bookedByUserId'] ??
-                                'Pasien')
+                                    data['bookedByUserId'] ??
+                                    'Pasien')
                                 .toString();
                             final jamSesi =
-                            (data['booking_time'] ?? '07.00 - 07.20')
-                                .toString();
+                                (data['booking_time'] ?? '07.00 - 07.20')
+                                    .toString();
                             final tanggal =
-                            (data['booking_date'] ?? tanggalHariIniIso)
-                                .toString();
+                                (data['booking_date'] ?? tanggalHariIniIso)
+                                    .toString();
 
                             return InkWell(
                               onTap: () {
@@ -1392,8 +1607,8 @@ class _DokterDashboardContentView extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(14),
                                   boxShadow: [
                                     BoxShadow(
-                                      color:
-                                      Colors.black.withValues(alpha: 0.03),
+                                      color: Colors.black
+                                          .withValues(alpha: 0.03),
                                       blurRadius: 6,
                                       offset: const Offset(0, 2),
                                     ),
@@ -1408,18 +1623,18 @@ class _DokterDashboardContentView extends StatelessWidget {
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Row(
                                             mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
+                                                MainAxisAlignment.spaceBetween,
                                             children: [
                                               Expanded(
                                                 child: Text(
                                                   namaPasien,
                                                   maxLines: 1,
                                                   overflow:
-                                                  TextOverflow.ellipsis,
+                                                      TextOverflow.ellipsis,
                                                   style: const TextStyle(
                                                     fontSize: 13,
                                                     fontWeight: FontWeight.w900,
@@ -1430,14 +1645,14 @@ class _DokterDashboardContentView extends StatelessWidget {
                                               const SizedBox(width: 8),
                                               Container(
                                                 padding:
-                                                const EdgeInsets.symmetric(
-                                                    horizontal: 7,
-                                                    vertical: 2),
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color:
-                                                  const Color(0xFFEEF2FF),
+                                                      const Color(0xFFEEF2FF),
                                                   borderRadius:
-                                                  BorderRadius.circular(8),
+                                                      BorderRadius.circular(8),
                                                 ),
                                                 child: Text(
                                                   jamSesi,
