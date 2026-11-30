@@ -253,10 +253,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _handleBackAction() {
-    if (widget.onBackToHome != null) {
-      widget.onBackToHome!();
-    } else {
+    if (Navigator.canPop(context)) {
       Navigator.pop(context, _isDataChanged);
+    } else if (widget.onBackToHome != null) {
+      widget.onBackToHome!();
     }
   }
 
