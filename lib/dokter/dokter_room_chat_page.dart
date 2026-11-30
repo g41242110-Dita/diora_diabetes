@@ -6,6 +6,13 @@ import '../widgets/universal_avatar_helper.dart';
 typedef ChatDocMap = Map<String, dynamic>;
 typedef IndicatorItemMap = Map<String, String>;
 
+// Ubah teks saran untuk hasil POSITIF dan NEGATIF di sini:
+const String _saranChatJikaPositif =
+    'Berdasarkan hasil skrining mandiri, ditemukan beberapa faktor risiko dan gejala yang mengarah pada diabetes melitus. Disarankan segera melakukan pemeriksaan Gula Darah Puasa (GDP) dan HbA1c di fasyankes terdekat, kurangi konsumsi makanan/minuman manis, serta jadwalkan pemeriksaan langsung dengan dokter.';
+
+const String _saranChatJikaNegatif =
+    'Hasil skrining mandiri Anda saat ini menunjukkan risiko rendah (negatif) diabetes melitus. Pertahankan pola makan gizi seimbang dengan membatasi konsumsi gula dan minuman manis, lakukan aktivitas fisik rutin minimal 30 menit per hari, serta jaga berat badan ideal. Lakukan skrining ulang secara berkala.';
+
 class DokterRoomChatPage extends StatefulWidget {
   final String roomId;
   final String doctorId;
@@ -30,7 +37,8 @@ class DokterRoomChatPage extends StatefulWidget {
 
 class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
   final TextEditingController _messageController = TextEditingController();
-  final TextEditingController _catatanDokterController = TextEditingController();
+  final TextEditingController _catatanDokterController =
+  TextEditingController();
   final TextEditingController _resepController = TextEditingController();
   final Set<String> _markedReadIds = {};
   late String _resolvedRoomId;
@@ -150,7 +158,11 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     }
   }
 
-  Future<void> _kirimPesanTeks(String text, {bool isEnded = false}) async {
+  Future<void> _kirimPesanTeks(
+      String text, {
+        bool isEnded = false,
+        String type = 'text',
+      }) async {
     if (isEnded) return;
     final clean = text.trim();
     if (clean.isEmpty) return;
@@ -163,8 +175,11 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
           .add({
         'senderId': widget.doctorId,
         'sender_id': widget.doctorId,
+        'senderRole': 'dokter',
         'doctorId': widget.doctorId,
         'doctor_id': widget.doctorId,
+        'namaPasien': widget.namaPasien,
+        'type': type,
         'text': clean,
         'isRead': false,
         'timestamp': FieldValue.serverTimestamp(),
@@ -183,7 +198,11 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
   }
 
   void _bukaHalamanLaporanPenuh(
-      ChatDocMap data, String timeFormatted, bool isEnded) {
+      DocumentReference messageRef,
+      ChatDocMap data,
+      String timeFormatted,
+      bool isEnded,
+      ) {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -192,8 +211,23 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
           timeFormatted: timeFormatted,
           data: data,
           isEnded: isEnded,
-          onKirimSaranKeChat: (saran) async {
-            await _kirimPesanTeks(saran, isEnded: isEnded);
+          onKirimSaranKeChat: (saran, isPositif) async {
+            final String labelStatus = isPositif ? 'Positif' : 'Negatif';
+            await _kirimPesanTeks(
+              '📋 Evaluasi Hasil Skrining ($labelStatus):\n$saran',
+              isEnded: isEnded,
+              type: 'screening_advice',
+            );
+
+            try {
+              await messageRef.set({
+                'isVerified': true,
+                'saranDokter': saran,
+                'catatanVerifikasi': saran,
+                'verifiedAt': FieldValue.serverTimestamp(),
+              }, SetOptions(merge: true));
+            } catch (_) {}
+
             if (!mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -348,14 +382,25 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
   }
 
   Widget _buildPdfScreeningBubble(
-      ChatDocMap data, bool isDokter, String timeFormatted, bool isEnded) {
+      DocumentReference messageRef,
+      ChatDocMap data,
+      bool isDokter,
+      String timeFormatted,
+      bool isEnded,
+      ) {
     final String textContent = (data['text'] ?? '').toString();
-    final String tingkatRisiko =
-    (data['tingkatRisiko'] ?? 'Laporan Skrining').toString();
+    final String tingkatRisiko = (data['tingkatRisiko'] ??
+        data['hasilPrediksi'] ??
+        data['hasilprediksi'] ??
+        data['hasillprediksi'] ??
+        'Laporan Skrining')
+        .toString();
     final bool isPositif = tingkatRisiko.toLowerCase().contains('positif') ||
         tingkatRisiko.toLowerCase().contains('tinggi') ||
-        textContent.toLowerCase().contains('positif diabetes');
+        (textContent.toLowerCase().contains('positif') &&
+            !textContent.toLowerCase().contains('negatif'));
     final bool isRead = data['isRead'] == true;
+    final bool isVerified = data['isVerified'] == true;
     final String fileName = (data['fileName'] ??
         'Hasil_Skrining_Diabetes_${widget.namaPasien.split(' ').first}.pdf')
         .toString();
@@ -363,7 +408,8 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
     return Align(
       alignment: isDokter ? Alignment.centerRight : Alignment.centerLeft,
       child: InkWell(
-        onTap: () => _bukaHalamanLaporanPenuh(data, timeFormatted, isEnded),
+        onTap: () => _bukaHalamanLaporanPenuh(
+            messageRef, data, timeFormatted, isEnded),
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(18),
           topRight: const Radius.circular(18),
@@ -480,14 +526,23 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Ketuk untuk buka 1 halaman penuh',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF4F46E5),
+                        Flexible(
+                          child: Text(
+                            isVerified
+                                ? '✓ Sudah diberi saran'
+                                : 'Ketuk untuk buka & kirim saran',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: isVerified
+                                  ? const Color(0xFF059669)
+                                  : const Color(0xFF4F46E5),
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -955,7 +1010,8 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
                       itemCount: docs.length,
                       itemBuilder: (context, index) {
-                        final data = docs[index].data() as ChatDocMap;
+                        final docSnap = docs[index];
+                        final data = docSnap.data() as ChatDocMap;
                         final bool isDokter = _isPesanDariDokter(data);
                         final bool isRead = data['isRead'] == true;
                         final timeFormatted =
@@ -967,7 +1023,12 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
 
                         if (isPdfLaporan) {
                           return _buildPdfScreeningBubble(
-                              data, isDokter, timeFormatted, isEnded);
+                            docSnap.reference,
+                            data,
+                            isDokter,
+                            timeFormatted,
+                            isEnded,
+                          );
                         }
 
                         return Align(
@@ -1021,7 +1082,7 @@ class _DokterRoomChatPageState extends State<DokterRoomChatPage> {
                                   : CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  data['text'] ?? '',
+                                  (data['text'] ?? '').toString(),
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     height: 1.38,
@@ -1739,12 +1800,12 @@ class _RingkasanMedisDokterPageState extends State<RingkasanMedisDokterPage> {
   }
 }
 
-class _LaporanSkriningChatFullPage extends StatelessWidget {
+class _LaporanSkriningChatFullPage extends StatefulWidget {
   final String namaPasien;
   final String timeFormatted;
   final ChatDocMap data;
   final bool isEnded;
-  final Future<void> Function(String saran) onKirimSaranKeChat;
+  final Future<void> Function(String saran, bool isPositif) onKirimSaranKeChat;
 
   const _LaporanSkriningChatFullPage({
     required this.namaPasien,
@@ -1755,16 +1816,61 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final String laporanText = (data['text'] ?? '').toString().trim();
-    final String rawRisiko =
-    (data['tingkatRisiko'] ?? 'Positif Diabetes').toString().trim();
-    final bool isPositif = rawRisiko.toLowerCase().contains('positif') ||
-        rawRisiko.toLowerCase().contains('tinggi') ||
-        laporanText.toLowerCase().contains('positif diabetes');
+  State<_LaporanSkriningChatFullPage> createState() =>
+      _LaporanSkriningChatFullPageState();
+}
 
-    final String fileName = (data['fileName'] ??
-        'Hasil_Skrining_Diabetes_${namaPasien.split(' ').first}.pdf')
+class _LaporanSkriningChatFullPageState
+    extends State<_LaporanSkriningChatFullPage> {
+  late final TextEditingController _saranController;
+  late final bool _isPositif;
+  bool _isSending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final String laporanText = (widget.data['text'] ?? '').toString().trim();
+    final String rawRisiko = (widget.data['tingkatRisiko'] ??
+        widget.data['hasilPrediksi'] ??
+        widget.data['hasilprediksi'] ??
+        widget.data['hasillprediksi'] ??
+        'Risiko Rendah')
+        .toString()
+        .trim();
+
+    _isPositif = rawRisiko.toLowerCase().contains('positif') ||
+        rawRisiko.toLowerCase().contains('tinggi') ||
+        (laporanText.toLowerCase().contains('positif') &&
+            !laporanText.toLowerCase().contains('negatif'));
+
+    final String savedSaran = (widget.data['saranDokter'] ??
+        widget.data['catatanVerifikasi'] ??
+        '')
+        .toString()
+        .trim();
+
+    final String defaultSaran =
+    _isPositif ? _saranChatJikaPositif : _saranChatJikaNegatif;
+
+    _saranController = TextEditingController(
+      text: savedSaran.isNotEmpty ? savedSaran : defaultSaran,
+    );
+  }
+
+  @override
+  void dispose() {
+    _saranController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String laporanText = (widget.data['text'] ?? '').toString().trim();
+    final String rawRisiko =
+    (widget.data['tingkatRisiko'] ?? 'Risiko Rendah').toString().trim();
+
+    final String fileName = (widget.data['fileName'] ??
+        'Hasil_Skrining_Diabetes_${widget.namaPasien.split(' ').first}.pdf')
         .toString();
 
     final List<String> lines = laporanText
@@ -1807,7 +1913,7 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
       }
     }
 
-    final String catatanKlinisSingkat = isPositif
+    final String catatanKlinisSingkat = _isPositif
         ? 'Terdeteksi indikasi risiko tinggi diabetes ($jumlahYa indikator "Ya"). Disarankan melakukan pemeriksaan gula darah puasa (GDP), HbA1c, serta evaluasi lanjutan di fasilitas kesehatan.'
         : 'Hasil skrining menunjukkan risiko rendah ($jumlahYa indikator "Ya"). Tetap pertahankan pola makan seimbang, aktivitas fisik rutin, dan pemantauan berkala.';
 
@@ -1906,7 +2012,7 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Pasien: $namaPasien • $timeFormatted WIB',
+                        'Pasien: ${widget.namaPasien} • ${widget.timeFormatted} WIB',
                         style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
@@ -1921,17 +2027,17 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                   padding:
                   const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: isPositif
+                    color: _isPositif
                         ? const Color(0xFFFEE2E2)
                         : const Color(0xFFDCFCE7),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    isPositif ? 'POSITIF' : 'NEGATIF',
+                    _isPositif ? 'POSITIF' : 'NEGATIF',
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w900,
-                      color: isPositif
+                      color: _isPositif
                           ? const Color(0xFFB91C1C)
                           : const Color(0xFF15803D),
                     ),
@@ -1977,7 +2083,7 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                   )
                 else
                   Text(
-                    'Nama: $namaPasien\nStatus Evaluasi: $rawRisiko',
+                    'Nama: ${widget.namaPasien}\nStatus Evaluasi: $rawRisiko',
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -2017,12 +2123,12 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: isPositif
+                    color: _isPositif
                         ? const Color(0xFFFEF2F2)
                         : const Color(0xFFF0FDF4),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isPositif
+                      color: _isPositif
                           ? const Color(0xFFFECACA)
                           : const Color(0xFFBBF7D0),
                     ),
@@ -2033,7 +2139,7 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                       fontSize: 11.5,
                       height: 1.4,
                       fontWeight: FontWeight.w600,
-                      color: isPositif
+                      color: _isPositif
                           ? const Color(0xFF991B1B)
                           : const Color(0xFF166534),
                     ),
@@ -2118,6 +2224,78 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
               ),
             ),
           ],
+          if (!widget.isEnded) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Saran & Tindak Lanjut Dokter',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Otomatis Terisi',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF4F46E5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _saranController,
+                    maxLines: 5,
+                    enabled: !_isSending,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      height: 1.4,
+                      color: Color(0xFF0F172A),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Tuliskan saran tindak lanjut untuk pasien...',
+                      hintStyle: const TextStyle(fontSize: 12),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      contentPadding: const EdgeInsets.all(14),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(
+                            color: Color(0xFF4F46E5), width: 1.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -2138,7 +2316,7 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: _isSending ? null : () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     side: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -2156,22 +2334,44 @@ class _LaporanSkriningChatFullPage extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!isEnded) ...[
+              if (!widget.isEnded) ...[
                 const SizedBox(width: 10),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () async {
-                      final String pesanSaran = isPositif
-                          ? 'Halo $namaPasien, saya sudah meninjau laporan skrining Anda ($jumlahYa indikator "Ya"). Mohon perhatikan gejala yang muncul dan pertimbangkan pemeriksaan gula darah lanjutan.'
-                          : 'Halo $namaPasien, saya sudah meninjau laporan skrining Anda. Hasil saat ini tergolong risiko rendah, tetap jaga pola hidup sehat dan pantau kondisi secara berkala.';
-                      await onKirimSaranKeChat(pesanSaran);
+                    onPressed: _isSending
+                        ? null
+                        : () async {
+                      final String pesanSaran =
+                      _saranController.text.trim();
+                      if (pesanSaran.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Isi saran tidak boleh kosong.'),
+                            backgroundColor: Colors.redAccent,
+                          ),
+                        );
+                        return;
+                      }
+
+                      setState(() => _isSending = true);
+                      await widget.onKirimSaranKeChat(
+                          pesanSaran, _isPositif);
                       if (context.mounted) Navigator.pop(context);
                     },
-                    icon: const Icon(Icons.send_rounded,
+                    icon: _isSending
+                        ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Icon(Icons.send_rounded,
                         size: 16, color: Colors.white),
-                    label: const Text(
-                      'Kirim Saran',
-                      style: TextStyle(
+                    label: Text(
+                      _isSending ? 'Mengirim...' : 'Kirim Saran',
+                      style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,

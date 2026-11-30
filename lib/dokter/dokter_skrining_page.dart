@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 
 typedef SkriningDocMap = Map<String, dynamic>;
 
+// Ubah teks saran untuk hasil POSITIF dan NEGATIF di sini:
+const String _saranJikaPositif =
+    'Berdasarkan hasil skrining mandiri, ditemukan beberapa faktor risiko dan gejala yang mengarah pada diabetes melitus. Disarankan segera melakukan pemeriksaan Gula Darah Puasa (GDP) dan HbA1c di fasyankes terdekat, kurangi konsumsi makanan/minuman manis, serta jadwalkan pemeriksaan langsung dengan dokter.';
+
+const String _saranJikaNegatif =
+    'Hasil skrining mandiri Anda saat ini menunjukkan risiko rendah (negatif) diabetes melitus. Pertahankan pola makan gizi seimbang dengan membatasi konsumsi gula dan minuman manis, lakukan aktivitas fisik rutin minimal 30 menit per hari, serta jaga berat badan ideal. Lakukan skrining ulang secara berkala.';
+
 class DokterSkriningPage extends StatefulWidget {
   final String? doctorId;
   final VoidCallback? onBackToHome;
@@ -37,7 +44,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
     if (roomId.isEmpty) return true;
     final bool hasDoctorSegment = roomId.contains('_');
     if (!hasDoctorSegment) return true;
-    return roomId.contains('_${docId}_') || roomId.endsWith('_$docId');
+    return roomId.split('_').contains(docId);
   }
 
   bool _isDokumenPdfSkrining(SkriningDocMap data) {
@@ -72,6 +79,20 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
     final raw = (data['text'] ?? data['message'] ?? '').toString().trim();
     if (raw.isNotEmpty) return raw;
     return 'Lampiran hasil skrining pasien';
+  }
+
+  String _extractTingkatRisiko(SkriningDocMap data) {
+    for (final key in [
+      'tingkatRisiko',
+      'hasilPrediksi',
+      'hasilprediksi',
+      'hasillprediksi',
+      'statusEvaluasi',
+    ]) {
+      final val = (data[key] ?? '').toString().trim();
+      if (val.isNotEmpty) return val;
+    }
+    return 'Risiko Rendah';
   }
 
   String _bersihkanBarisCuplikan(String rawLine) {
@@ -126,7 +147,9 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
     final gabungan = '$tingkatRisiko $laporanText'.toLowerCase();
     return gabungan.contains('positif') ||
         gabungan.contains('tinggi') ||
-        gabungan.contains('berisiko');
+        (gabungan.contains('diabetes') &&
+            !gabungan.contains('negatif') &&
+            !gabungan.contains('tidak'));
   }
 
   String _extractNamaPasien(SkriningDocMap data, String laporanText) {
@@ -219,6 +242,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
       MaterialPageRoute(
         builder: (_) => _DetailSkriningFullPage(
           docRef: docRef,
+          doctorId: _normalizedDoctorId ?? '',
           data: data,
           namaPasien: namaPasien,
           isPositif: isPositif,
@@ -467,8 +491,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
           for (final doc in pdfDocs) {
             final data = doc.data() as SkriningDocMap;
             final String text = _extractLaporanText(data);
-            final String risiko =
-            (data['tingkatRisiko'] ?? 'Risiko Rendah').toString();
+            final String risiko = _extractTingkatRisiko(data);
             if (_isPositiveResult(risiko, text)) {
               totalPositif++;
             } else {
@@ -482,8 +505,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
           final filteredDocs = pdfDocs.where((doc) {
             final data = doc.data() as SkriningDocMap;
             final String text = _extractLaporanText(data);
-            final String risiko =
-            (data['tingkatRisiko'] ?? 'Risiko Rendah').toString();
+            final String risiko = _extractTingkatRisiko(data);
             final String nama = _extractNamaPasien(data, text);
             final bool isPos = _isPositiveResult(risiko, text);
             final bool isVer = data['isVerified'] == true;
@@ -575,8 +597,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                 ...filteredDocs.map((docSnapshot) {
                   final data = docSnapshot.data() as SkriningDocMap;
                   final String laporanText = _extractLaporanText(data);
-                  final String tingkatRisiko =
-                  (data['tingkatRisiko'] ?? 'Risiko Rendah').toString();
+                  final String tingkatRisiko = _extractTingkatRisiko(data);
                   final bool isVerified = data['isVerified'] == true;
                   final Timestamp? timestamp = _extractTimestamp(data);
                   final String waktuKirim = _formatWaktu(timestamp);
@@ -603,7 +624,8 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
                       borderRadius: BorderRadius.circular(22),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+                          color:
+                          const Color(0xFF0F172A).withValues(alpha: 0.045),
                           blurRadius: 12,
                           offset: const Offset(0, 5),
                         ),
@@ -836,6 +858,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
 
 class _DetailSkriningFullPage extends StatefulWidget {
   final DocumentReference docRef;
+  final String doctorId;
   final SkriningDocMap data;
   final String namaPasien;
   final bool isPositif;
@@ -846,6 +869,7 @@ class _DetailSkriningFullPage extends StatefulWidget {
 
   const _DetailSkriningFullPage({
     required this.docRef,
+    required this.doctorId,
     required this.data,
     required this.namaPasien,
     required this.isPositif,
@@ -856,7 +880,8 @@ class _DetailSkriningFullPage extends StatefulWidget {
   });
 
   @override
-  State<_DetailSkriningFullPage> createState() => _DetailSkriningFullPageState();
+  State<_DetailSkriningFullPage> createState() =>
+      _DetailSkriningFullPageState();
 }
 
 class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
@@ -867,8 +892,17 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
   @override
   void initState() {
     super.initState();
+    final String existingNote = (widget.data['saranDokter'] ??
+        widget.data['catatanVerifikasi'] ??
+        '')
+        .toString()
+        .trim();
+
+    final String defaultNote =
+    widget.isPositif ? _saranJikaPositif : _saranJikaNegatif;
+
     _catatanController = TextEditingController(
-      text: (widget.data['catatanVerifikasi'] ?? '').toString(),
+      text: existingNote.isNotEmpty ? existingNote : defaultNote,
     );
     _isVerified = widget.data['isVerified'] == true;
   }
@@ -884,11 +918,41 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
     setState(() => _isSaving = true);
 
     try {
+      final String saranFinal = _catatanController.text.trim();
+      final String roomId = widget.docRef.parent.parent?.id ?? '';
+
       await widget.docRef.set({
         'isVerified': true,
-        'catatanVerifikasi': _catatanController.text.trim(),
+        'saranDokter': saranFinal,
+        'catatanVerifikasi': saranFinal,
         'verifiedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+
+      if (roomId.isNotEmpty && saranFinal.isNotEmpty) {
+        final String resolvedDocId = widget.doctorId.isNotEmpty
+            ? widget.doctorId
+            : (widget.data['doctor_id'] ?? widget.data['doctorId'] ?? '')
+            .toString()
+            .trim();
+
+        await FirebaseFirestore.instance
+            .collection('chats')
+            .doc(roomId)
+            .collection('messages')
+            .add({
+          'senderId': resolvedDocId,
+          'sender_id': resolvedDocId,
+          'senderRole': 'dokter',
+          'doctorId': resolvedDocId,
+          'doctor_id': resolvedDocId,
+          'namaPasien': widget.namaPasien,
+          'type': 'screening_advice',
+          'text':
+          '📋 Evaluasi Hasil Skrining (${widget.isPositif ? "Positif" : "Negatif"}):\n$saranFinal',
+          'isRead': false,
+          'timestamp': FieldValue.serverTimestamp(),
+        });
+      }
 
       if (!mounted) return;
       setState(() {
@@ -898,7 +962,8 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Dokumen PDF skrining berhasil diverifikasi.'),
+          content: Text(
+              'Dokumen PDF diverifikasi & saran berhasil dikirim ke pasien.'),
           backgroundColor: Color(0xFF059669),
           behavior: SnackBarBehavior.floating,
         ),
@@ -945,7 +1010,7 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
               ),
             ),
             Text(
-              'Tinjauan lengkap hasil skrining & catatan klinis',
+              'Tinjauan lengkap hasil skrining & saran medis',
               style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
             ),
           ],
@@ -1181,22 +1246,47 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Catatan Verifikasi & Tindak Lanjut Dokter',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Saran & Tindak Lanjut Dokter',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'Otomatis Terisi',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF4F46E5),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _catatanController,
-                  maxLines: 3,
+                  maxLines: 5,
                   readOnly: _isVerified,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: Color(0xFF0F172A),
+                  ),
                   decoration: InputDecoration(
-                    hintText:
-                    'Contoh: Dianjurkan cek HbA1c & GDP di fasyankes mitra Jember...',
+                    hintText: 'Tuliskan saran tindak lanjut untuk pasien...',
                     hintStyle: const TextStyle(fontSize: 12),
                     filled: true,
                     fillColor: const Color(0xFFF8FAFC),
@@ -1241,14 +1331,14 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
                   : Icon(
                 _isVerified
                     ? Icons.verified_rounded
-                    : Icons.check_circle_rounded,
+                    : Icons.send_rounded,
                 color: Colors.white,
-                size: 19,
+                size: 18,
               ),
               label: Text(
                 _isVerified
-                    ? 'Dokumen Sudah Terverifikasi'
-                    : 'Verifikasi Hasil Skrining Ini',
+                    ? 'Terverifikasi & Saran Terkirim'
+                    : 'Verifikasi & Kirim Saran',
                 style: const TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w900,
