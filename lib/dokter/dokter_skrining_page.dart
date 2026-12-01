@@ -48,13 +48,24 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
   }
 
   bool _isDokumenPdfSkrining(SkriningDocMap data) {
-    final bool isSummary = data['isScreeningSummary'] == true;
     final String messageType =
-    (data['message_type'] ?? '').toString().toLowerCase();
-    final String type = (data['type'] ?? '').toString().toLowerCase();
+    (data['message_type'] ?? data['messageType'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final String type = (data['type'] ?? '').toString().trim().toLowerCase();
+    final String rawText =
+    (data['text'] ?? data['message'] ?? '').toString().trim();
+
+    if (type == 'screening_advice' ||
+        messageType == 'screening_advice' ||
+        rawText.startsWith('📋 Evaluasi Hasil Skrining')) {
+      return false;
+    }
+
+    final bool isSummary = data['isScreeningSummary'] == true;
     final String fileType = (data['fileType'] ?? '').toString().toLowerCase();
-    final String text =
-    (data['text'] ?? data['message'] ?? '').toString().toLowerCase();
+    final String text = rawText.toLowerCase();
     final String fileName = (data['fileName'] ?? '').toString().toLowerCase();
     final String fileUrl = (data['fileUrl'] ??
         data['pdfUrl'] ??
@@ -70,9 +81,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
         fileType == 'pdf' ||
         fileName.endsWith('.pdf') ||
         fileUrl.endsWith('.pdf') ||
-        text.contains('.pdf') ||
-        text.contains('hasil skrining') ||
-        text.contains('screening');
+        text.contains('laporan hasil skrining mandiri');
   }
 
   String _extractLaporanText(SkriningDocMap data) {
@@ -119,6 +128,7 @@ class _DokterSkriningPageState extends State<DokterSkriningPage> {
     for (final line in lines) {
       final upper = line.toUpperCase();
       if (upper == 'LAPORAN HASIL SKRINING MANDIRI' ||
+          upper == 'LAPORAN HASIL SKRINING MANDIRI (TERBARU)' ||
           upper == 'ID_SCREENING_HASIL' ||
           upper.startsWith('DETAIL JAWABAN')) {
         continue;
@@ -921,37 +931,54 @@ class _DetailSkriningFullPageState extends State<_DetailSkriningFullPage> {
       final String saranFinal = _catatanController.text.trim();
       final String roomId = widget.docRef.parent.parent?.id ?? '';
 
-      await widget.docRef.set({
+      final verifiedPayload = {
         'isVerified': true,
         'saranDokter': saranFinal,
         'catatanVerifikasi': saranFinal,
         'verifiedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      };
 
-      if (roomId.isNotEmpty && saranFinal.isNotEmpty) {
-        final String resolvedDocId = widget.doctorId.isNotEmpty
-            ? widget.doctorId
-            : (widget.data['doctor_id'] ?? widget.data['doctorId'] ?? '')
-            .toString()
-            .trim();
+      await widget.docRef.set(verifiedPayload, SetOptions(merge: true));
 
-        await FirebaseFirestore.instance
+      if (roomId.isNotEmpty) {
+        final roomMsgs = await FirebaseFirestore.instance
             .collection('chats')
             .doc(roomId)
             .collection('messages')
-            .add({
-          'senderId': resolvedDocId,
-          'sender_id': resolvedDocId,
-          'senderRole': 'dokter',
-          'doctorId': resolvedDocId,
-          'doctor_id': resolvedDocId,
-          'namaPasien': widget.namaPasien,
-          'type': 'screening_advice',
-          'text':
-          '📋 Evaluasi Hasil Skrining (${widget.isPositif ? "Positif" : "Negatif"}):\n$saranFinal',
-          'isRead': false,
-          'timestamp': FieldValue.serverTimestamp(),
-        });
+            .where('isScreeningSummary', isEqualTo: true)
+            .get();
+
+        for (final msgDoc in roomMsgs.docs) {
+          if (msgDoc.reference.path != widget.docRef.path) {
+            await msgDoc.reference.set(verifiedPayload, SetOptions(merge: true));
+          }
+        }
+
+        if (saranFinal.isNotEmpty) {
+          final String resolvedDocId = widget.doctorId.isNotEmpty
+              ? widget.doctorId
+              : (widget.data['doctor_id'] ?? widget.data['doctorId'] ?? '')
+              .toString()
+              .trim();
+
+          await FirebaseFirestore.instance
+              .collection('chats')
+              .doc(roomId)
+              .collection('messages')
+              .add({
+            'senderId': resolvedDocId,
+            'sender_id': resolvedDocId,
+            'senderRole': 'dokter',
+            'doctorId': resolvedDocId,
+            'doctor_id': resolvedDocId,
+            'namaPasien': widget.namaPasien,
+            'type': 'screening_advice',
+            'text':
+            '📋 Evaluasi Hasil Skrining (${widget.isPositif ? "Positif" : "Negatif"}):\n$saranFinal',
+            'isRead': false,
+            'timestamp': FieldValue.serverTimestamp(),
+          });
+        }
       }
 
       if (!mounted) return;
