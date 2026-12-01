@@ -159,7 +159,16 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
   }
 
   Future<void> _loadUserProfile() async {
-    final User? user = FirebaseAuth.instance.currentUser;
+    User? user = FirebaseAuth.instance.currentUser;
+
+    if (user != null) {
+      try {
+        await user.reload();
+        user = FirebaseAuth.instance.currentUser;
+      } catch (e) {
+        debugPrint("Gagal reload user auth: $e");
+      }
+    }
 
     if (user != null) {
       _emailController.text = user.email ?? '';
@@ -185,8 +194,12 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
           if (data.containsKey('gender')) {
             _genderController.text = data['gender'] ?? '';
           }
-          if (data.containsKey('noHp')) {
+          if (data.containsKey('noHp') &&
+              (data['noHp'] ?? '').toString().trim().isNotEmpty) {
             _noHpController.text = data['noHp'] ?? '';
+          } else if (data.containsKey('no_hp') &&
+              (data['no_hp'] ?? '').toString().trim().isNotEmpty) {
+            _noHpController.text = data['no_hp'] ?? '';
           }
           if (data.containsKey('alamat')) {
             _alamatController.text = data['alamat'] ?? '';
@@ -202,6 +215,15 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
           }
           if (data.containsKey('photoBase64')) {
             _base64Image = data['photoBase64'];
+          }
+
+          if (_emailController.text.isNotEmpty &&
+              (data['email'] ?? '').toString().trim() !=
+                  _emailController.text) {
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(user.uid)
+                .set({'email': _emailController.text}, SetOptions(merge: true));
           }
         }
       } catch (e) {
@@ -259,6 +281,7 @@ class _InformasiPribadiPageState extends State<InformasiPribadiPage> {
         'tglLahir': _tglLahirController.text.trim(),
         'gender': _genderController.text.trim(),
         'noHp': _noHpController.text.trim(),
+        'email': user.email ?? _emailController.text.trim(),
         'alamat': _alamatController.text.trim(),
         'pekerjaan': _pekerjaanController.text.trim(),
         'instansi': _instansiController.text.trim(),
