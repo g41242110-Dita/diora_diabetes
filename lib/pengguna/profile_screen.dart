@@ -66,7 +66,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _fetchUserData() async {
-    final User? user = FirebaseAuth.instance.currentUser;
+    User? user = FirebaseAuth.instance.currentUser;
+
+    if (user != null) {
+      try {
+        await user.reload();
+        user = FirebaseAuth.instance.currentUser;
+      } catch (e) {
+        debugPrint("Error reload user auth: $e");
+      }
+    }
 
     if (user != null) {
       _emailDisplay = user.email ?? '';
@@ -89,6 +98,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _base64Image = data['photoBase64'];
           }
           _completedFields = _hitungKelengkapan(data);
+
+          if (_emailDisplay.isNotEmpty &&
+              (data['email'] ?? '').toString().trim() != _emailDisplay) {
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(user.uid)
+                .set({'email': _emailDisplay}, SetOptions(merge: true));
+          }
         } else {
           _completedFields = 0;
         }
@@ -267,7 +284,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (updated == true) {
       _isDataChanged = true;
-      _fetchUserData();
+      await _fetchUserData();
     }
   }
 
@@ -370,7 +387,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                padding:
+                const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(22),
@@ -568,7 +586,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 3),
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.85), width: 3),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.14),
@@ -662,11 +681,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             bgColor: const Color(0xFFFEF3C7),
             title: 'Pengaturan',
             subtitle: 'Preferensi aplikasi & keamanan',
-            onTap: () {
-              Navigator.push(
+            onTap: () async {
+              await Navigator.push(
                 context,
                 MaterialPageRoute(builder: (context) => const PengaturanPage()),
               );
+              _isDataChanged = true;
+              await _fetchUserData();
             },
           ),
           _buildMenuItem(
