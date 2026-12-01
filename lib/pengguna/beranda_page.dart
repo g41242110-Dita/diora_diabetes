@@ -175,6 +175,7 @@ class _BerandaPageState extends State<BerandaPage>
     await Navigator.push(
       context,
       MaterialPageRoute(
+        settings: const RouteSettings(name: '/profil'),
         builder: (context) => ProfileScreen(
           namaUser: _currentNamaUser,
         ),
